@@ -1,0 +1,5 @@
+# The root .gitignore leaves data/ out; this one is versioned.
+!data/
+figures/
+data/dump_*/
+__pycache__/

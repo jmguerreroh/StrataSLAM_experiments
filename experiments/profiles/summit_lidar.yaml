@@ -1,0 +1,57 @@
+# Robotnik Summit XL with a 3D LiDAR and its IMU (prueba_00, prueba_03, summit_20261110_150200_ascensor).
+# The IMU bounds the LiDAR's roll and pitch (ADR-0058; by the size of its tilt until its heading is learned,
+# ADR-0070) and measures the elevator rides: a cabin carries the robot standing still (ADR-0070). The TF has
+# imu_link = base_link while the IMU reads x and y backwards: the node learns that from the robot's motion.
+# No barometer. The floors are not a multiple of a known height: no height prior (a plateau is a level,
+# ADR-0028).
+#
+#   ros2 launch strataslam_ros strataslam.launch.py profile:=summit_lidar.yaml bag:=/path/to/bag
+strataslam:
+  version: 1
+
+robot:
+  platform: ground  # handheld | ground | aerial
+  base_frame: base_link
+  odom_frame: odom
+  map_frame: map
+
+sensors:
+  camera:
+    enabled: false
+  lidar:
+    enabled: true
+    topic: /front_laser/points  # sensor_msgs/PointCloud2
+    type: 3d                    # 3d | 2d (a planar scanner, sensor_msgs/LaserScan: ground robots)
+    min_range: 0.8              # m: the robot's own body
+    max_range: 60.0             # m
+    deskew: auto                # auto | true | false (auto: when the points carry their time)
+  imu:
+    enabled: true
+    topic: /imu/data            # sensor_msgs/Imu; its mounting comes from the TF or is learned from the motion
+    floor_changes: true         # elevator rides, measured while the base stands still (ADR-0070)
+    # accel_bias: [0.0, 0.0, 0.0]  # m/s^2, IMU frame: the accelerometer's offset (a LiDAR measures it: ADR-0072)
+  barometer:
+    enabled: false
+  external_odometry:
+    enabled: true
+    # The wheels (the robot publishes no odom TF: the topic). With a LiDAR it is used with prior: true
+    # (ADR-0071): it predicts each scan, carries the pose through a loss (an elevator cabin) and vetoes the
+    # slide of a degraded registration.
+    topic: /robotnik_base_control/odom  # nav_msgs/Odometry
+    prior: true  # auto (the camera tracking's prior only) | true | false
+
+fusion:
+  colorize_cloud: false  # no camera to colour the cloud
+  # colorize_views: 8          # only with a camera
+  # colorize_image_scale: 1.0  # only with a camera
+
+multifloor:
+  mode: floors              # floors: a map per level | single: one map, heights kept | planar: one flat map
+  floor_height_prior: null  # the spacing of the floors is not known: no height prior between them
+
+output:
+  voxel_size: 0.1
+  # map_dir: ~/strataslam_maps/{date}_{time}
+
+runtime:
+  threads: 1  # offline processing of a bag: the same result run after run (ADR-0029)

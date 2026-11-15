@@ -1,0 +1,45 @@
+# Elevator-VIGS (Hugging Face Rui5125/Elevator-VIGS) converted with tools/elevator_vigs_to_rosbag.py: a hand-held
+# rig with a LiDAR and a 400 Hz IMU, rides in elevators of 1 to 15 floors. The camera has no depth (RGB only), so
+# StrataSLAM runs on the LiDAR and the IMU. Base frame: the IMU (imu_link), the frame of trajectory.tum.
+strataslam:
+  version: 1
+
+robot:
+  platform: handheld
+  base_frame: imu_link
+  odom_frame: odom
+  map_frame: map
+
+sensors:
+  camera:
+    enabled: false  # RGB only: StrataSLAM's camera pipeline needs depth
+  lidar:
+    enabled: true
+    topic: /lidar/points
+    type: 3d
+    min_range: 0.5  # m: the person holding the rig
+    max_range: 70.0  # m (real: Manifold Odin 1, up to ~68 m; sim: Ouster OS1-32, ~34 m)
+    deskew: auto  # the points carry their time (t, s)
+  imu:
+    enabled: true
+    topic: /imu/data
+    floor_changes: true  # the elevators: the IMU's vertical acceleration marks the rides
+    noise:  # the dataset's README (both arms)
+      accel_noise_density: 2.08e-3
+      gyro_noise_density: 2.05e-4
+      accel_random_walk: 4.13e-4
+      gyro_random_walk: 1.11e-5
+  barometer:
+    enabled: false
+  external_odometry:
+    enabled: false
+
+multifloor:
+  mode: floors
+  floor_height_prior: null
+
+output:
+  map_dir: ~/strataslam_maps/elevator_{date}_{time}
+
+runtime:
+  threads: 0  # 1 for a run that repeats bit for bit
