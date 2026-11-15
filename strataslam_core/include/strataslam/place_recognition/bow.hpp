@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -68,9 +69,11 @@ class BowDatabase {
     double score;
   };
   /// Best candidates by score. Entries of the same session within `exclude_recent_s` seconds of the
-  /// query are skipped; entries of other sessions are always eligible.
+  /// query are skipped; entries of other sessions are always eligible. `accept`, when given, drops
+  /// entries before the `max_results` cut (a debug height gate filters there, not after it).
   std::vector<Candidate> query(const BowVector& q, SessionId session, Timestamp stamp,
-                               double exclude_recent_s, double min_score, size_t max_results) const;
+                               double exclude_recent_s, double min_score, size_t max_results,
+                               const std::function<bool(KeyframeId)>& accept = {}) const;
   size_t size() const { return entries_.size(); }
 
  private:

@@ -52,6 +52,10 @@ struct SystemTuning {
   int loop_cooldown_keyframes = 8;
   /// Neighbours merged on each side of the candidate.
   int loop_submap_radius = 2;
+  /// Debug only, never in the profile: metres of height added to the odometry per metre walked
+  /// horizontally (a vertical drift injected to evaluate the floor handling,
+  /// experiments/NOTES.md E2).
+  double debug_vertical_drift = 0.0;
 };
 
 struct KeyframeInfo {

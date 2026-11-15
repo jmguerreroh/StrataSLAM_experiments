@@ -33,6 +33,11 @@ struct BackendConfig {
   /// Debug only, never exposed in the user YAML: removes the floor gate and the consistency
   /// check so that the negative control (scenario S04) can demonstrate the collapse.
   bool debug_disable_floor_gating = false;
+  /// Debug only, never exposed in the user YAML (a single map guarded by a metric height gate
+  /// instead of the partition, experiments/NOTES.md E1): > 0 refuses every loop candidate whose
+  /// keyframes' heights in the optimized map (with the rides the IMU or barometer measured)
+  /// differ by more than this many metres.
+  double debug_height_gate_m = 0.0;
 };
 
 /// Pose graph of one floor (submap): keyframe poses in the floor frame, iSAM2 incremental

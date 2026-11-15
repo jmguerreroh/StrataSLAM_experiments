@@ -243,9 +243,9 @@ void BowDatabase::add(KeyframeId id, SessionId session, Timestamp stamp, const B
   for (const auto& [w, weight] : vec) inverted_[w].push_back({idx, weight});
 }
 
-std::vector<BowDatabase::Candidate> BowDatabase::query(const BowVector& q, SessionId session,
-                                                       Timestamp stamp, double exclude_recent_s,
-                                                       double min_score, size_t max_results) const {
+std::vector<BowDatabase::Candidate> BowDatabase::query(
+    const BowVector& q, SessionId session, Timestamp stamp, double exclude_recent_s,
+    double min_score, size_t max_results, const std::function<bool(KeyframeId)>& accept) const {
   std::unordered_map<uint32_t, double> acc;
   for (const auto& [w, weight] : q) {
     if (w >= inverted_.size()) continue;
@@ -255,6 +255,7 @@ std::vector<BowDatabase::Candidate> BowDatabase::query(const BowVector& q, Sessi
   for (const auto& [idx, s] : acc) {
     const Entry& e = entries_[idx];
     if (e.session == session && (stamp - e.stamp) * 1e-9 < exclude_recent_s) continue;
+    if (accept && !accept(e.id)) continue;
     if (s >= min_score) out.push_back({e.id, s});
   }
   std::sort(out.begin(), out.end(),

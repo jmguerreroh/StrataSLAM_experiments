@@ -24,6 +24,12 @@ Result<void> Backend::add_keyframe(const KeyframeInput& kf, std::optional<Keyfra
                                    const gtsam::Pose3& odom_rel,
                                    std::optional<KeyframeId> bridge_from) {
   if (registry_.count(kf.id)) return Error{"duplicate keyframe id"};
+  // The debug control's single graph chains every keyframe: one that no odometry or bridge links (a
+  // new session, a frontend restarted by a ride) gets a weak bridge to the keyframe before it, as
+  // the partition gives a session it resolves. Unlinked, it started an island held by a weak prior
+  // only, whose heights (a ride's included) the optimization was free to lose.
+  if (cfg_.debug_disable_floor_gating && !odom_from && !bridge_from && !order_.empty())
+    bridge_from = order_.back();
   registry_[kf.id] = kf;
   order_.push_back(kf.id);
   // Transition keyframes are recorded but join no graph - except in the debug control mode, which
@@ -86,6 +92,9 @@ Result<void> Backend::promote_to_floor(const std::vector<KeyframeId>& ids, Floor
     if (it == registry_.end()) return Error{"promote_to_floor: unknown keyframe"};
     if (it->second.floor >= 0) return Error{"promote_to_floor: keyframe already has a floor"};
     it->second.floor = floor;
+    // The debug control mode put every keyframe in its single graph when it was added: inserting
+    // it again aborted the run (gtsam::ValuesKeyAlreadyExists) whenever a session was resolved.
+    if (cfg_.debug_disable_floor_gating) continue;
     gtsam::Pose3 rel;
     std::optional<KeyframeId> odom_from, link = prev ? std::nullopt : bridge;
     if (!prev && bridge && bridge_is_odometry && registry_.count(*bridge) &&

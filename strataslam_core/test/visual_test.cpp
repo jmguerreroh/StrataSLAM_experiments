@@ -296,6 +296,31 @@ TEST(Bow, DatabaseRanksTheRevisitAndHonoursTemporalExclusion) {
   EXPECT_EQ(other.front().id, 3u);
 }
 
+TEST(Bow, DatabaseFilterActsBeforeTheCandidateCap) {
+  BowConfig cfg;
+  cfg.branching = 10;
+  cfg.levels = 4;
+  auto vocab = std::make_shared<const BowVocabulary>(
+      BowVocabulary::train(random_descriptors(60000, 1), cfg));
+  BowDatabase db(vocab);
+  // Places 0-4 and their identical twins 10-14 (identical floors).
+  for (int i = 0; i < 5; ++i) {
+    const auto d = random_descriptors(300, 100 + i);
+    db.add(i, 0, static_cast<Timestamp>(i) * 1000000000LL, vocab->transform(d));
+    db.add(10 + i, 0, static_cast<Timestamp>(5 + i) * 1000000000LL, vocab->transform(d));
+  }
+  const BowVector q = vocab->transform(noisy(random_descriptors(300, 102), 6, 9));
+  const Timestamp now = 30LL * 1000000000LL;
+  // With one candidate allowed, refusing the twins must still leave the right place, not an empty
+  // list.
+  const auto res = db.query(q, 0, now, 10.0, 0.05, 1, [](KeyframeId id) { return id < 10; });
+  ASSERT_EQ(res.size(), 1u);
+  EXPECT_EQ(res.front().id, 2u);
+  const auto twins = db.query(q, 0, now, 10.0, 0.05, 1, [](KeyframeId id) { return id >= 10; });
+  ASSERT_EQ(twins.size(), 1u);
+  EXPECT_EQ(twins.front().id, 12u);
+}
+
 TEST(Bow, VocabularySaveLoadRoundTripAndVersionCheck) {
   BowConfig cfg;
   cfg.branching = 6;

@@ -194,6 +194,25 @@ TEST(ScanContext, DatabaseFindsRevisitAndSkipsRecentEntries) {
   EXPECT_TRUE(small.query(q).empty());
 }
 
+TEST(ScanContext, DatabaseFilterActsBeforeTheShortlist) {
+  ScanContextConfig cfg;
+  cfg.max_range = 20;
+  cfg.exclude_recent = 0;
+  cfg.num_candidates = 1;  // the ring-key shortlist keeps one entry
+  ScanContextDatabase db(cfg);
+  const auto pts =
+      sample_room({-4, -2, -1.5}, {3, 3, 1.5}, 20, 7, {{{1.5, 0, -1.5}, {2.5, 1, 1.0}}});
+  db.add(3, make_scan_context(pts, cfg));
+  db.add(50, make_scan_context(pts, cfg));  // the same place on an identical floor
+  const auto q = make_scan_context(pts, cfg);
+  const auto res = db.query(q, [](KeyframeId id) { return id != 3; });
+  ASSERT_EQ(res.size(), 1u);
+  EXPECT_EQ(res.front().id, 50u);
+  const auto other = db.query(q, [](KeyframeId id) { return id != 50; });
+  ASSERT_EQ(other.size(), 1u);
+  EXPECT_EQ(other.front().id, 3u);
+}
+
 TEST(ScanContext, PayloadRoundTrip) {
   ScanContextConfig cfg;
   const ScanContext a = make_scan_context(asymmetric_scene(1), cfg);

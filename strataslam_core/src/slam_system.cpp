@@ -255,6 +255,22 @@ struct SlamSystem::Impl {
   }
 
   FloorId key_floor(FloorId f) const { return tuning.backend.debug_disable_floor_gating ? 0 : f; }
+  /// The debug height gate (BackendConfig::debug_height_gate_m) refuses this loop candidate: the
+  /// heights of the two keyframes in the optimized map (the rides measured by the IMU or the
+  /// barometer included, the loop closures' corrections too) differ by more than the gate. A
+  /// keyframe of a session whose floor is pending has its recorded odometry (Backend::pose_odom).
+  bool height_gated(KeyframeId a, KeyframeId b) const {
+    if (tuning.backend.debug_height_gate_m <= 0) return false;
+    if (!backend.has_keyframe(a) || !backend.has_keyframe(b)) return false;
+    return std::abs(backend.pose_odom(a).z() - backend.pose_odom(b).z()) >
+           tuning.backend.debug_height_gate_m;
+  }
+  /// Place-recognition filter for that gate, applied before the databases cap their candidates
+  /// (gating after the cap would let the refused candidates crowd out the admissible ones).
+  std::function<bool(KeyframeId)> height_gate_for(KeyframeId cur) const {
+    if (tuning.backend.debug_height_gate_m <= 0) return {};
+    return [this, cur](KeyframeId c) { return !height_gated(cur, c); };
+  }
   FloorId current_floor() const { return pending.active ? kUnassignedFloor : mgr.floor(); }
 
   ScanContextDatabase& sc_for(FloorId f) {
@@ -290,6 +306,25 @@ struct SlamSystem::Impl {
                          gtsam::Point3(r.T_odom_base.x(), r.T_odom_base.y(), 0.0));
     if (last_pose) r.delta = last_pose->between(p);
     r.T_odom_base = p;
+  }
+
+  /// Debug vertical drift (SystemTuning::debug_vertical_drift): the odometry's height gains
+  /// rate x the horizontal path walked. A frontend restarted from a drifted pose already carries
+  /// the drift up to then (drift_in_fe), which is not added twice.
+  double walked = 0.0, drift_in_fe = 0.0;
+  void inject_vertical_drift(FrontendResult& r) {
+    const double rate = tuning.debug_vertical_drift;
+    if (rate == 0.0 || !r.valid || planar()) return;
+    walked += (r.T_odom_base.rotation().matrix() * r.delta.translation()).head<2>().norm();
+    const gtsam::Pose3 p(
+        r.T_odom_base.rotation(),
+        r.T_odom_base.translation() + gtsam::Point3(0, 0, rate * walked - drift_in_fe));
+    if (last_pose) r.delta = last_pose->between(p);
+    r.T_odom_base = p;
+  }
+  void reset_frontend(const gtsam::Pose3& T) {
+    odom_fe->reset(T);
+    drift_in_fe = tuning.debug_vertical_drift * walked;
   }
 
   // ---------------- IMU, gravity, barometer ----------------
@@ -678,7 +713,7 @@ struct SlamSystem::Impl {
     }
     if (!odom_fe) return true;
     const gtsam::Pose3 T_init(rotation_from_up(*up_base), gtsam::Point3(0, 0, 0));
-    odom_fe->reset(T_init);
+    reset_frontend(T_init);
     log->log(LogLevel::Info, "gravity alignment applied");
     return true;
   }
@@ -1055,9 +1090,9 @@ struct SlamSystem::Impl {
   /// Visual loop closure: BoW candidates (current floor only), PnP verification with >= 30 inliers.
   void try_visual_loop(const KeyframeInput& cur, const VisualKf& vis) {
     if (!tuning.vocabulary) return;
-    const auto cands = bow_for(cur.floor).query(bow_of(vis), cur.session, cur.stamp,
-                                                tuning.bow_exclude_recent_s, tuning.bow_min_score,
-                                                static_cast<size_t>(tuning.bow_max_candidates));
+    const auto cands = bow_for(cur.floor).query(
+        bow_of(vis), cur.session, cur.stamp, tuning.bow_exclude_recent_s, tuning.bow_min_score,
+        static_cast<size_t>(tuning.bow_max_candidates), height_gate_for(cur.id));
     if (debug_channel("LOOPS") && !cands.empty())
       log->log(LogLevel::Debug,
                strprintf("visual loop kf %lu: %zu BoW candidates, best score %.3f",
@@ -1204,7 +1239,7 @@ struct SlamSystem::Impl {
   void try_lidar_loop(const KeyframeInput& cur) {
     if (cur.cloud.empty()) return;
     const ScanContext sc = make_scan_context(cur.cloud, tuning.scan_context);
-    const auto cands = sc_for(cur.floor).query(sc);
+    const auto cands = sc_for(cur.floor).query(sc, height_gate_for(cur.id));
     const FloorGraph& fg = backend.floor(cur.floor);
     if (debug_channel("LOOPS") && !cands.empty())
       log->log(LogLevel::Debug, strprintf("loop kf %lu: %zu scan-context candidates",
@@ -1299,12 +1334,13 @@ struct SlamSystem::Impl {
     pending.height_cues = pending.height_cues && height_cues_live();
     const bool height_sensors = pending.height_cues || !cfg.multifloor.enabled;
     // Relocalization may legitimately look at every floor: it decides which floor this session is
-    // on.
+    // on. A height gate guards it as it guards every loop (its keyframes' recorded odometry).
     if (vis && tuning.vocabulary) {
       const BowVector q = bow_of(*vis);
       for (auto& [floor_key, db] : bow_db) {
-        const auto cands = db.query(q, cur.session, cur.stamp, 0.0, tuning.bow_min_score,
-                                    static_cast<size_t>(tuning.bow_max_candidates));
+        const auto cands =
+            db.query(q, cur.session, cur.stamp, 0.0, tuning.bow_min_score,
+                     static_cast<size_t>(tuning.bow_max_candidates), height_gate_for(cur.id));
         for (const auto& c : cands) {
           const auto rel = verify_visual(*vis, c.id);
           if (!rel) continue;
@@ -1317,7 +1353,7 @@ struct SlamSystem::Impl {
     } else if (lidar_fe && !cur.cloud.empty()) {
       const ScanContext sc = make_scan_context(cur.cloud, tuning.scan_context);
       for (auto& [floor_key, db] : sc_db) {
-        for (const auto& c : db.query(sc)) {
+        for (const auto& c : db.query(sc, height_gate_for(cur.id))) {
           const auto rel = verify_lidar(cur, c.id, c.match.yaw, nullptr);
           if (!rel) continue;
           const FloorId target = backend.floor_of(c.id);
@@ -1504,7 +1540,7 @@ struct SlamSystem::Impl {
     mgr.odometry_rebased(corrected.z() - last_pose->z() + rebase_dz);
     const gtsam::Pose3 restart(corrected.rotation(),
                                corrected.translation() + gtsam::Point3(0, 0, climb_dz + rebase_dz));
-    odom_fe->reset(restart);
+    reset_frontend(restart);
     heading_obs.clear();  // another frame
     last_pose = restart;
     last_pose_stamp = frame_stamp;
@@ -1933,6 +1969,7 @@ void SlamSystem::add_rgbd(const RgbdFrame& f) {
     sf.up_base = s.gravity.up();
   FrontendResult r = s.visual_fe->process(sf);
   s.to_plane(r);
+  s.inject_vertical_drift(r);
   if (debug_channel("TRACK"))
     s.log->log(
         LogLevel::Debug,
@@ -2023,6 +2060,7 @@ void SlamSystem::add_lidar(const LidarScan& scan) {
                                  .norm() *
                              180.0 / M_PI));
   s.to_plane(r);
+  s.inject_vertical_drift(r);
   if (debug_channel("TRACK"))
     s.log->log(LogLevel::Debug,
                strprintf("scan t=%.2f pts=%zu valid=%d inl=%d fit=%.3f eig=%.4f state=%d "

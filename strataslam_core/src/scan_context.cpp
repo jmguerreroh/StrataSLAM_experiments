@@ -66,14 +66,17 @@ void ScanContextDatabase::add(KeyframeId id, ScanContext sc) {
 }
 
 std::vector<ScanContextDatabase::Candidate> ScanContextDatabase::query(
-    const ScanContext& sc) const {
+    const ScanContext& sc, const std::function<bool(KeyframeId)>& accept) const {
   std::vector<Candidate> out;
   const int n = static_cast<int>(entries_.size()) - cfg_.exclude_recent;
   if (n <= 0) return out;
   // Stage 1: ring-key nearest neighbours (rotation invariant).
   std::vector<std::pair<float, int>> ranked;
   ranked.reserve(n);
-  for (int i = 0; i < n; ++i) ranked.push_back({(entries_[i].sc.ring_key - sc.ring_key).norm(), i});
+  for (int i = 0; i < n; ++i) {
+    if (accept && !accept(entries_[i].id)) continue;
+    ranked.push_back({(entries_[i].sc.ring_key - sc.ring_key).norm(), i});
+  }
   const int k = std::min(cfg_.num_candidates, static_cast<int>(ranked.size()));
   std::partial_sort(ranked.begin(), ranked.begin() + k, ranked.end());
   // Stage 2: full distance with column alignment.
