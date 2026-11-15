@@ -18,6 +18,12 @@ git remote add upstream https://github.com/EasyNavigation/StrataSLAM.git   # onc
 git fetch upstream && git merge upstream/main
 ```
 
+StrataSLAM later removed two pieces of evaluation code that this fork keeps: the fusion ablation (`se3soft` and `euler`,
+`strataslam fuse --formulation`, `strataslam_fusion_ablation*`, `strataslam_tools/bench/fusion_ablation.py`) and the
+negative control S04 with `BackendConfig::debug_disable_floor_gating` (ADR-0079 there). When a merge brings that
+removal, resolve it keeping this side: those files and branches stay.
+Per-recording numbers removed from StrataSLAM's ADRs are in [ADR_RESULTS.md](ADR_RESULTS.md).
+
 Elevator-VIGS (CC BY-NC 4.0) and KITTI (CC BY-NC-SA 3.0) are not redistributed here: only the tools that download
 and convert them, and the numbers obtained on them.
 
