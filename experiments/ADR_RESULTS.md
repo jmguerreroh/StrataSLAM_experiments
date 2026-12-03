@@ -957,3 +957,97 @@ within decimetres; the scenarios are the same.
   not taken for rides (the IMU's spread), nor is a jolt or a lone brake: the ride whose gentle push a brake ended is
   found back in 60 s of history.
 
+
+## 2026-12-04: ADR and changelog text that named public benchmarks
+
+StrataSLAM `a46affa`: as on 2026-11-27, these paragraphs of `docs/decisions.md` and `CHANGELOG.md` and these code
+comments were rewritten without the public datasets' names (Elevator-VIGS, VBR, Odyssey) and their per-sequence
+scores. Verbatim, in their order there.
+
+### docs/decisions.md: ADR-0086 · An elevator ride is one frame for its relative pose, its arrival height and the link back
+
+- *Elevator-VIGS* (32 hand-held sequences) against 0.3.0: the real ones' height errors sum 8.15 m (12.32 m; Residential3
+  0.53 m instead of 4.19 m and a level fewer, a false one), the simulated ones' ATE 3.75 m (12.83 m; Office1-M 0.45 m
+  instead of 9.54 m): ADR-0085 had loosened the link across their rides too.
+
+### docs/decisions.md: ADR-0088 · The transitions decide a stacking that the structure alone leaves ambiguous
+
+- *Elevator-VIGS* (its 32 maps fused): the stacking is used in 13, none before; the simulated sequences' ATE against
+  their truth sums 4.91 m instead of 4.99 m (none worse by more than 0.01 m), the real ones' against the rig's LIO 31.00
+  m instead of 30.99 m (Station3 0.11 m better, Campus3 0.14 m worse); the heights are the same (the stacking leaves z
+  to the transitions and the barometer).
+
+### docs/decisions.md: ADR-0089 · A ground robot's sustained turn is taken out of the IMU's gravity
+
+- car park (Odyssey's ParkingGarage1: an Ouster OS1-128 and an automotive IMU, a navigation-grade reference) turns at
+
+### docs/decisions.md: ADR-0089 · A ground robot's sustained turn is taken out of the IMU's gravity
+
+- as 21 m for 14 and never came back down to the floor it started on (height error 8.6 m RMSE). Without the IMU the same
+  run was right within 0.8 m.
+
+### docs/decisions.md: ADR-0089 · A ground robot's sustained turn is taken out of the IMU's gravity
+
+- **Why not every turn, or every platform.** On Elevator-VIGS (hand-held) every variant tried moved the sequences both
+  ways and opened a false level, with no gain in all: taking out the gyroscope's rate of the moment times the odometry's
+  velocity (which lags it) gave a simulated ATE sum of 6.81 m for 3.75; the mean turn, 4.50; holding the accelerometer
+  back through every large turn let the real rigs' MEMS gyroscope bias tilt the vertical (real sum 26.1 m for 8.15);
+  taking out only sustained turns, 9.00 m with a false level.
+
+### docs/decisions.md: ADR-0089 · A ground robot's sustained turn is taken out of the IMU's gravity
+
+- *Odyssey ParkingGarage1*: the spiral climbs 12.2 m (reference 12.3 there, 14.3 at the top deck), the descent comes
+  back to the start floor (-13.7 m), height error 0.90 m RMSE and 1.7 m at worst instead of 8.6 and 12.4;
+  *ParkingGarage2* and *3*: 0.48 and 0.74 m instead of 8.8 and 8.7, back on the start floor (they ended 13 m above it, a
+  fourth level opened); *UndergroundCarPark1* (within 1 m of flat): the same, one level. *Elevator-VIGS* (32 sequences):
+  identical to before.
+
+### docs/decisions.md: ADR-0090 · With a barometer, a walked climb it did not see is the odometry's drift
+
+- *Elevator-VIGS* has no barometer: unchanged by construction.
+
+### docs/decisions.md: ADR-0091 · The frontend restarted for a ride starts a session of its own
+
+- joined the floor they never left, the odometry edge across the restart carried the graph's correction as motion. On
+  VBR DIAG (a hand-held Ouster walked 1 km over the roofs, stairs and courtyard of a building, 14 rides suspected by its
+  IMU) loop closures
+
+### docs/decisions.md: ADR-0091 · The frontend restarted for a ride starts a session of its own
+
+- **Evidence** (offline, one thread). *VBR diag_train0*: height error 1.01 m RMSE instead of 2.27, ending 0.27 m from
+  its start instead of 1.72.
+
+### docs/decisions.md: ADR-0091 · The frontend restarted for a ride starts a session of its own
+
+- *Elevator-VIGS* real: Office1, which never reached its second floor, now does (0.24 m); the sum 8.05 m over 16 instead
+  of 7.91 over 15; Residential3 opens a level 1.07 m under its floor where before it closed 0.97 m over it (the rig put
+  down, a level threshold between the two); sim ATE sum 3.72 m instead of 3.75.
+
+### docs/decisions.md: ADR-0092 · A floor reached again takes its level, not the odometry's height
+
+- *Elevator-VIGS* real: error sum 6.43 m over 16 instead of 8.05: Residential3 0.35 m with two levels instead of 1.33
+  with three, Campus6 0.66 instead of 1.37, Station2 and Office3 0.04 and 0.03 worse. Sim ATE sum 3.73 m, as before.
+  *VBR diag_train0*: ATE 0.98 m RMSE instead of 0.99.
+
+### docs/decisions.md: ADR-0093 · A bridge loosens across the floor with the distance the odometry went
+
+- *Elevator-VIGS* real: error sum 6.22 m over 16 instead of 6.43 (Campus6 0.24 instead of 0.66, Office3 1.19 instead of
+  1.01); sim ATE sum 3.73 m, as before. *VBR diag_train0*: ATE 0.97 m RMSE as before.
+
+### CHANGELOG.md: [0.5.0] (ADR-0091)
+
+- (a hand-held rig jumped 4.4 m in 0.2 s on VBR DIAG)
+
+### CHANGELOG.md: [0.3.1] (ADR-0086)
+
+- a wrong loop closure turned the whole return by 100 degrees on a recorded run, and on Elevator-VIGS it had raised the
+  summed height error of the real sequences from 8.15 m to 12.32 m. Only
+
+### CHANGELOG.md: [0.3.0] (fuse, barometric height between floor frames)
+
+- which then rejected it as an outlier. On Elevator-VIGS Office2 the upper floor was 3.34 m low. The map
+
+### docs/decisions.md: ADR-0094 · A stacking competitor needs a peak of its own
+
+- **Evidence**, public sequences (against `daefaf6`, the validation of 2026-12-04): Elevator-VIGS (32 sequences)
+  gives a `results.csv` identical to ADR-0093's; VBR DIAG (train0) ATE 0.935 m instead of 0.974 m.
