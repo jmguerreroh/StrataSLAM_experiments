@@ -1,0 +1,89 @@
+diff --git a/strataslam_core/include/strataslam/floors/floor_manager.hpp b/strataslam_core/include/strataslam/floors/floor_manager.hpp
+index 7c491b7..5c90a61 100644
+--- a/strataslam_core/include/strataslam/floors/floor_manager.hpp
++++ b/strataslam_core/include/strataslam/floors/floor_manager.hpp
+@@ -1,4 +1,5 @@
+ #pragma once
++#include <cstdlib>  // SENSITIVITY
+ 
+ #include <Eigen/Core>
+ #include <deque>
+@@ -48,7 +49,7 @@ struct FloorManagerConfig {
+   double aerial_max_horizontal =
+       0.5;  ///< horizontal run per metre climbed below which motion is "vertical"
+   double imu_depart_accel =
+-      0.25;                   ///< m/s^2, 1 s mean of vertical acceleration that opens a transition
++      0.25 * (std::getenv("STRATA_SENS_DEPART_ACCEL") ? std::atof(std::getenv("STRATA_SENS_DEPART_ACCEL")) : 1.0);                   ///< m/s^2, 1 s mean of vertical acceleration that opens a transition
+   double imu_depart_s = 0.5;  ///< s above the threshold before the transition opens
+   double imu_calm_accel = 0.10;  ///< m/s^2
+   double elevator_imu_min =
+diff --git a/strataslam_core/include/strataslam/frontend/lidar_frontend.hpp b/strataslam_core/include/strataslam/frontend/lidar_frontend.hpp
+index c9831f5..67b7671 100644
+--- a/strataslam_core/include/strataslam/frontend/lidar_frontend.hpp
++++ b/strataslam_core/include/strataslam/frontend/lidar_frontend.hpp
+@@ -1,4 +1,5 @@
+ #pragma once
++#include <cstdlib>  // SENSITIVITY
+ 
+ #include <memory>
+ #include <vector>
+@@ -46,7 +47,7 @@ struct LidarFrontendConfig {
+   /// rotation is the gyroscope's and the registration solves the translation only. Elsewhere the
+   /// gyroscope vetoes the turns it did not see (`gyro_snap_deg`, `gyro_gate_deg`). Out of it once
+   /// the scan sees twice as far. 0: never.
+-  double confined_range = 3.0;
++  double confined_range = 3.0 * (std::getenv("STRATA_SENS_CONFINED") ? std::atof(std::getenv("STRATA_SENS_CONFINED")) : 1.0);  // SENSITIVITY
+   /// deg. A scan whose turn about the vertical differs from the gyroscope's by more than this plus
+   /// `gyro_snap_fraction` of the gyroscope's turn snapped to a wrong match: it takes the
+   /// gyroscope's rotation and the registration solves the translation only. Well above what the
+diff --git a/strataslam_core/src/floor_manager.cpp b/strataslam_core/src/floor_manager.cpp
+index e6cdea7..1125aac 100644
+--- a/strataslam_core/src/floor_manager.cpp
++++ b/strataslam_core/src/floor_manager.cpp
+@@ -14,7 +14,13 @@ namespace {
+ constexpr Timestamp kAzHistory = 60'000'000'000;
+ /// m/s^2, spread of the vertical acceleration over 1 s that a cabin stays under (0.1-0.4 on
+ /// recorded rides; the steps of a walk or a stair jolt it by 0.5-4.4).
+-constexpr double kCabinSpread = 0.45;
++#include <cstdlib>
++// SENSITIVITY (experiment only): a threshold scaled by the environment variable STRATA_SENS_<NAME>.
++inline double sens_scale(const char* name) {
++  const char* v = std::getenv(name);
++  return v ? std::atof(v) : 1.0;
++}
++const double kCabinSpread = 0.45 * sens_scale("STRATA_SENS_CABIN_SPREAD");
+ double rate(const std::deque<std::pair<Timestamp, double>>& h) {
+   if (h.size() < 2) return 0.0;
+   const double dt = (h.back().first - h.front().first) * 1e-9;
+@@ -683,7 +689,7 @@ FloorEvent FloorManager::update_in_transition(const FloorSample& s, const Motion
+   // vibration of a cruising cabin (+-0.16 on one, which counted as push and brake alike kept its
+   // 50 m ride from ever stopping).
+   constexpr double kPulseAccel = 0.2;
+-  constexpr double kBrakeShare = 0.6;  // of the push, braked: the cabin has stopped
++  const double kBrakeShare = 0.6 * sens_scale("STRATA_SENS_BRAKE_SHARE");  // of the push, braked: the cabin has stopped
+   // Its accelerations are measured from the one before the onset, what the bias estimate left: it
+   // drifts while the person walks (a recorded ride: to -0.13 m/s^2 in 70 s, the cabin then read
+   // +0.12 at rest, never calm, and a -18 m ride was integrated through the walk out, -4.1 m).
+diff --git a/strataslam_core/src/slam_system.cpp b/strataslam_core/src/slam_system.cpp
+index 2aacc2e..b370ff7 100644
+--- a/strataslam_core/src/slam_system.cpp
++++ b/strataslam_core/src/slam_system.cpp
+@@ -1,6 +1,7 @@
+ #include "strataslam/pipeline/slam_system.hpp"
+ 
+ #include <algorithm>
++#include <cstdlib>  // SENSITIVITY
+ #include <cmath>
+ #include <cstdio>
+ #include <deque>
+@@ -1900,7 +1901,9 @@ struct SlamSystem::Impl {
+     if (cfg.robot.platform != Platform::Handheld || !cfg.multifloor.enabled) return;
+     constexpr Timestamp kKeep = 4'000'000'000, kTrigger = 800'000'000, kBefore = 2'000'000'000,
+                         kSettle = 400'000'000, kGiveUp = 5'000'000'000;
+-    constexpr double kMinLift = 0.3, kTriggerFloor = 0.10, kFloorKept = 0.4, kStill = 0.06;
++    constexpr double kTriggerFloor = 0.10, kFloorKept = 0.4, kStill = 0.06;
++    static const double kMinLift =
++        0.3 * (std::getenv("STRATA_SENS_MIN_LIFT") ? std::atof(std::getenv("STRATA_SENS_MIN_LIFT")) : 1.0);  // SENSITIVITY
+     const gtsam::Pose3 T = r.T_odom_base * ext.T_base_lidar;
+     lift_hist.push_back({scan.stamp, T.translation(), ground_under(scan, T)});
+     while (lift_hist.front().stamp < scan.stamp - kKeep) lift_hist.pop_front();

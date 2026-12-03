@@ -670,3 +670,290 @@ which is the ambiguity no sensor was left to resolve.
     0.8 m/s^2: 4.7 deg of pitch, a corridor climbed as a 2.3 m ramp). A ground robot's start is still levelled by the ground plane it stands on: until the accelerations show its
     heading, a TF with the IMU turned half around reads its tilt backwards (the Summit's `prueba_03` got a fourth
     floor that way).
+
+## 2026-11-27: ADR and changelog text that named Elevator-VIGS or its scores
+
+StrataSLAM `e3bde35`: these paragraphs of `docs/decisions.md` and `CHANGELOG.md` were rewritten so that each ADR
+keeps the problem, the decision, its reasons and its limits, without the public dataset's per-sequence outcomes or
+the scores that kept or reverted a variant. Verbatim, in their order there.
+
+### docs/decisions.md: ADR-0059 · Elevator rides the IMU measures while the odometry is lost, or still in the cabin
+
+- **Evidence** (offline, Elevator-VIGS: real sequences with measured rises or round trips and simulated ones with exact
+  ground truth, CC BY-NC 4.0, not redistributed; against `aad8e44`). Every real sequence comes closer to its truth, and
+  the simulated rides, lost before, are measured. KITTI and the hand-held camera recordings are unchanged; of the Summit
+  XL's four ramps, which move by decimetres with the tracker turn, two come closer to the wheels-and-IMU estimate, one
+  moves away and one is unchanged.
+
+### docs/decisions.md: ADR-0060 · In a confined space the rotation is the gyroscope's
+
+- **Evidence** (offline, Elevator-VIGS, against `9fcde3d`). The real sequences whose arrival floor was turned by tens of
+  degrees against the one left now arrive much closer to it (but one, whose ground truth itself drifts in the cabin),
+  and the per-floor ATE is lower where it was worst, by metres. The floor changes are mostly the same, a few closer, one
+  worse (see Limits). Recordings without a confined space (KITTI, the Summit XL's and the Tiago's, hand-held cameras,
+  the simulated walks) give identical maps; the scenarios with an elevator (S11, S15) change by less than a millimetre.
+
+### docs/decisions.md: ADR-0061 · A degenerate LiDAR registration moves no further than a physical acceleration allows
+
+- **Evidence** (seeds 1001-1020, against `c7eaa80`). S15 passes on 20 of 20 seeds (16 before; its failures, like the 3
+  of `3fe1a90`, share one signature, and the five looked into were that slide); S11 20 of 20 (19), its fused error
+  unchanged on average (0.069 m) and lower at worst (0.101 -> 0.092 m); every other scenario identical. 10 and 20 m/s^2
+  also fix S15, but leave a seed of S11 just over its 0.10 m threshold. KITTI 0027, two Summit XL recordings and a Tiago
+  recording: identical maps. Elevator-VIGS: more than half of the sequences change, through a few bounded scans each
+  (mostly in cabins), and their effect downstream goes both ways: most floor changes the same, one closer, two further
+  (a simulated sequence gains a floor on its last ramp); the arrival floor's heading better on some sequences and worse
+  on others.
+
+### docs/decisions.md: ADR-0064 · The map keeps the building as the odometry left it
+
+A map held every floor in its own frame and, of their placement, only each floor's height: the building the live view
+shows at the end of a run (every floor where the odometry left it) could not be rebuilt from the saved map, and the only
+whole cloud was `strataslam fuse`'s. Fusing with the defaults at save time was considered and set aside: it is not
+always better than the odometry (on an Elevator-VIGS map a floor's fused height and its height in the live view
+differed, with no ground truth to tell which), and a floor no constraint links it left at the origin, on top of floor 0,
+which would read as the building.
+
+### docs/decisions.md: ADR-0072 · The accelerometer's offset, measured against the floors; a sensor picked up from a table
+
+- **The accelerometer's offset.** Each floor rose with the distance walked, in every direction, with or without the
+  camera. On the table the IMU's up was off the floor's normal by the LiDAR (mostly in pitch), and along the walks the
+  difference stayed the same, the floor below at the same distance all along: the floors are level, the IMU's gravity is
+  not. A BMI270 is specified to +-20 mg of offset: 0.3 m/s^2 is 1.75 deg, and since the IMU bounds the LiDAR's roll and
+  pitch (ADR-0058; the start is levelled by it), every metre walked climbs tan(1.75 deg) = 3 cm. Without the IMU the
+  floors rose too (the start's attitude is the sensor's, and nothing levels it), so the IMU is right to bound the
+  attitude; it needs its offset. `imu.accel_bias: [x, y, z]` (m/s^2, the IMU's own frame) is subtracted from every
+  sample before anything reads it. Estimating it online was tried: the IMU's specific force against the gravity turned
+  by the gyroscope over 5-40 s windows, which separates an offset fixed in the body from gravity fixed in the world as
+  the body turns, gave the lateral components wrong by more than the offset itself (a walk's centripetal accelerations
+  in the turns), and an offset learned after the start would need the map re-levelled. So the node measures it and says
+  so, and the profile applies it: once a second, the accelerometer's mean over the last 2 s against the normal of the
+  floor below the LiDAR (the gravity tracker's up turns an offset round with the gyroscope at each turn), both in the
+  base frame; over a minute of scans at all headings (a sloping floor turns with the heading, an offset does not) the
+  median is said in the log, with the `accel_bias` it asks for, or that the IMU agrees. It applies nothing: a floor that
+  is not level, or a LiDAR mounted off its TF, would read the same. On Elevator-VIGS it reads an offset of about a
+  degree on the real rigs and agreement on most simulated ones. Tests:
+  `AnAccelerometerOffsetTiltsTheStartAndItsCalibrationLevelsIt`,
+  `TheAccelerometerOffsetIsMeasuredAgainstTheFloorAndSaid`,
+  `TheAccelerometerBiasIsThreeNumbersInMetresPerSecondSquared`.
+
+- **Picked up from a table (tried, reverted).** Lifted from the table, the rig opened a transition that stayed open
+  until the stairs. The keyframes of floor 0's walk still end on floor 0 when the climb closes (they are under half its
+  height, ADR-0025), but the walk is out of the map and of the loop closures meanwhile, and floor 1 is measured from the
+  table. A plateau under 1 m, lived on 20 s and 10 m by the odometry's calm (a carried IMU never calms) and through 2 s
+  flickers, closed such a transition on its floor. On Elevator-VIGS it closed transitions the odometry's drift had
+  opened, so the rides that followed started on the floor instead of being taken over by the IMU in the open transition,
+  and the errors of several sequences grew. Restricting it to a step (the height kept since the first 3 s) and keeping
+  it out of a ride the IMU had taken still left one sequence worse, so it was removed. With the offset calibrated, the
+  table's lift carried into floor 1 no longer keeps the return from floor 0 (ADR-0073).
+
+- **Result** (offline, one thread). The hand-held rig with the `accel_bias` of its rest on the table against the floor
+  (the node's estimate over the run, uncalibrated, close to it; calibrated, it says a fraction of a degree): floor 0
+  walked level, stairs up, stairs down back to floor 0: two floors. The Summit XL's recordings and Elevator-VIGS (no
+  `accel_bias` in their profiles) are unchanged. Core 248 tests, simulator 50, node 51.
+
+- **Limits.** The offset is said, not applied (ADR-0074 applies it). A hand-held sensor's transition closes only once
+  the IMU calms (the person stands) or after `max_transition_s` (ADR-0076 tells a lift from a floor change): the
+  hand-held rig's walks are in the map, but out of its loop closures, until then (no loop closure on its return to floor
+  0), and in the live view they are a transition's (an Elevator-VIGS rig is lifted off the ground, put down at a control
+  point and lifted again before a ride). Closing it when the sensor rests (5 s calm, odometry and IMU, under 0.5 m
+  travelled, under 1 m from where it started) was tried too: it closed at the control point, but the next storey was
+  then placed from the ground and the rises measured worse, so it was removed.
+
+### docs/decisions.md: ADR-0073 · A calibrated IMU's gravity on every keyframe; a level near an existing one is decided by the place
+
+- **A floor bent by the graph.** Floor 0 sank by metres from the table to its far end (degrees), while the odometry had
+  it level, and the climb to floor 1 began with a jump. Its graph held a cycle that did not close in height (the two
+  staircases): the odometry out, the bridge from the foot of the first stairs to the return (tens of metres through
+  floor 1; 0.2 rad and 1 m sigmas) and the loop at the table. The cheapest way to close it was to tilt the chain: a
+  systematic bend over hundreds of odometry edges costs almost nothing, and a few degrees over the bridge's lever are
+  metres. Nothing in the graph held the attitude: a keyframe got the IMU's gravity only quasi-static
+  (`quasi_static_up`), which a walk never is (none of the rig's walking keyframes, nearly all on the table). Holding the
+  bridge's roll and pitch (0.035 rad) did not stop it: the chain behind it bent instead. With a calibrated accelerometer
+  (`imu.accel_bias` given) a keyframe in motion now takes the accelerometer's mean over the last 2 s as its up, with
+  `moving_gravity_sigma` (0.05 rad, against 0.02 at rest); not in a ride the IMU measures, nor on a ground robot before
+  its IMU's heading is learned. Not the gravity tracker's up: with an offset it turns the offset round with the
+  gyroscope at each turn and brings it back over its time constant, a heading-dependent tilt. And not with an
+  uncalibrated accelerometer: on Elevator-VIGS (offsets of about a degree) the prior tilted every floor by its offset,
+  where the frontend's 1 deg bound leaves the LiDAR room to find the level: with the tracker's up or the accelerometer's
+  mean as the prior, rise errors and ATEs grew. Floor 0 stays level and the jump is gone.
+
+- **Result** (offline, one thread, against `ec705b1`; ADR-0070 to ADR-0072 included). Elevator-VIGS, scored with the
+  dataset authors' protocol: every sequence as before. The Summit XL's recordings unchanged; the hand-held rig,
+  calibrated, two floors and floor 0 level. Core 248 tests, simulator 50, node 51.
+
+### docs/decisions.md: ADR-0074 · The accelerometer's offset measured against the floors is applied by default
+
+The worst round trips of Elevator-VIGS were examined against the rig's own LIO (`trajectory.tum`, level within a floor,
+though it drifts in the cabins). Their "ramps" (a third level under the floor returned to) were not ramps: the
+odometry's height drifted with the distance walked while the LIO stayed level. That is the IMU's gravity about a degree
+off, which the node already measured (ADR-0072: "its gravity is ... deg from the floors the LiDAR sees ... set
+imu.accel_bias") and only said; the frontend's roll and pitch are bounded by it, so every metre walked climbs or sinks,
+up to the 2.5 % that the floor manager takes for a gentle ramp (`calm_slope_long`). Once a transition opens (0.3 m) its
+keyframes are in no graph, so no loop closure corrects it.
+
+- **Tried and reverted first.** (1) A gate on loop closures that tilt two keyframes against gravity: on the real
+  sequences a share of the LiDAR loops were degrees off in tilt against the LIO, and the worst pass the Mahalanobis
+  check, the odometry chain being loose in rotation, and tilt the floor behind them (by degrees, sinking it by metres).
+  The loop's tilt against the two keyframes' odometry up (bounded by the IMU) tracks the LIO's, but the simulator's IMU
+  errs 2-5 deg on walks: at 3 deg it refused right loops, at 6 deg the drift above made false ramps fall elsewhere. (2)
+  Handing the floor graph's height corrections to the manager: the ramp opens before a loop corrects anything. Both
+  scored with the dataset authors' protocol, both worse in sum.
+
+- **A level reached again at the end of the run.** With the transition decided by `resolve_at_end` and its arrival
+  revised to a level seen again (ADR-0073), the climb's keyframes went to the new level the manager had withdrawn, and
+  the transition was not recorded: `on_floor_event` revised its own copy of the event. It now returns the event as
+  decided. On an Elevator-VIGS round trip the return by stairs is now on floor 0 and recorded (two levels, not three).
+
+- **Result** (offline, one thread, against ADR-0073). Elevator-VIGS, scored with the dataset authors' protocol: the
+  offset measured on most real sequences (about a degree; the others never see the floor at all headings, and are
+  unchanged); the real sequences' height errors fell, most of them, and so did the simulated ATEs; a few sequences are
+  worse (a ride measured short whose floor's climb used to make it up, a simulated IMU's walk, a small loss). The
+  scenarios over seeds 1001-1020 (`docs/results.md`) are unchanged. Summit XL: one recording's mezzanine now comes
+  closer to the height another recording of the same building measures; the elevator recording, the hand-held rig
+  (calibrated in its profile), and the Tiago's and hand-held cameras' recordings (no 3D LiDAR) unchanged. Tests:
+  `ImuMount.TheAccelerometerOffsetMeasuredAgainstTheFloorIsAppliedByDefault` (1.6 deg of offset: 0.59 deg left in the
+  odometry without it, 0.07 with it).
+
+### docs/decisions.md: ADR-0075 · `floor_<k> -> odom` carries the graph's correction
+
+`map -> floor_<k>` places each floor once, when it appears: the first floor is `map`, and any other goes where the floor
+the robot came from has the robot then, through that floor's correction at the departure and the odometry across the
+transition (`map -> floor_from -> odom` of that moment times the new floor's anchor). Placed by the anchors, the floors
+carried the odometry's drift since the start against the corrected map, and the robot's height jumped by it where the
+floor changed: on a Summit XL ramp recording by decimetres to more than a metre, with the tilt and without it, and not
+at all with this placement (the floors within decimetres of the floor manager's levels). A floor reached again keeps its
+placement: the jump there is the drift the floor's loop closures correct (on an Elevator-VIGS round trip, metres on the
+stairs back to floor 0, whose lower half joined floor 0 and was corrected, the upper half drawn as the odometry left
+it).
+
+**Result.** The Summit XL's elevator recording: the robot on its latest optimized keyframe all along (metres off at most
+before), the same map, the floors as before in the live view. The saved maps of the three recordings checked (a Summit
+XL ramp recording, its elevator recording, an Elevator-VIGS round trip) are byte for byte the same.
+
+### docs/decisions.md: ADR-0076 · A hand-held rig picked up or put down is no floor change
+
+A hand-held rig is picked up from a table or the floor and put down again: a hand-held rig recording at its start (off a
+table), the Elevator-VIGS rigs at each control point (off the floor). The odometry measures the height and the floor
+manager opened a transition on it, which a carried IMU, jolted by the steps, never let calm down: that recording's walk
+on floor 0 stayed minutes in a transition (out of the map's loop closures, and in the live view), and an Elevator-VIGS
+rig's elevator ride was measured inside it. ADR-0072 tried closing such transitions by their plateau and by rest and
+reverted both.
+
+**The signal.** The LiDAR sees the floor under the rig. Picked up or put down, the sensor's height changes and the
+floor's does not; on stairs or a ramp the floor goes with the sensor (or, in a stairwell, jumps to another flight); in a
+cabin the odometry sees no vertical motion at all. On an Elevator-VIGS sequence, off-line: a pick-up of about a metre in
+under a second with the floor under it within centimetres, every lift of the sequence alike, and none on its stairs.
+
+- *A ride brakes as it pushed.* Braked now also means no more than 1/0.6 of the push: a cabin loses the speed it gained.
+  On Elevator-VIGS a rig handled in a standing cabin braked twice the speed it pushed: a false ride and a level; the
+  real rides brake within that bound.
+
+**Result** (offline, one thread). Elevator-VIGS: the real sequences' height errors fell, most of them, with no false
+level; the simulated sequences are unchanged, and so are the scenarios over seeds 1001-1020 (`docs/results.md`). A few
+real sequences lose a little: the floors open at other times, and with them the anchors and the loop closures. The
+hand-held rig: the lift detected, the first staircase measured without the table's lift, floor 0 reached again by its
+place, two floors, one loop closure more. The Summit XL's recordings (a ground robot) are unchanged.
+
+Tried on the way: no lift taken out of a transition open before it (a false level went, but other sequences lost what
+they had gained), and the lift detection without confined scans (a rig put down on the floor unseen: a ramp and a
+level).
+
+### docs/decisions.md: ADR-0077 · A height sensor that falls silent is said, and sees no floor change
+
+**Result.** The scenarios (`docs/results.md`) and the Elevator-VIGS sequences are unchanged: their sensors never stop.
+The hand-held rig's recording says that its IMU stopped; its session lost in the cabin is still relocalized, by the
+place, onto the identical lobby it left, which is the ambiguity no sensor was left to resolve.
+
+### docs/decisions.md: ADR-0079 · Code that only evaluated the method leaves the repository
+
+**Result.** The mapping path is unchanged: the scenarios over seeds 1001-1020 and the camera-noise runs give the
+tables of `docs/results.md` line for line (without S04's rows), and the Elevator-VIGS sequences the same levels and
+errors. The core's line coverage goes from 87.4 % to 87.3 % (the ablation's factors were tested); every area stays
+over its threshold (spec 12.9).
+
+### docs/decisions.md: ADR-0080 · Out of confined spaces the gyroscope vetoes the turns it did not see
+
+- Tried and dropped: the tight bound everywhere (after a fast turn of a hand-held rig it locked in the registration's
+  error, which the local map corrects over the next scans); an allowance for the turn made in the cabin (10 % of it)
+  on top of the tight bound, which won back the simulated sequences but lost most of what the tight bound gained on
+  real ones; holding the drift across a mounting learned instead of turning the record (it kept a drift measured over
+  a few seconds).
+
+- *Elevator-VIGS.* The simulated sequences: the same levels, the ATE lower in sum (four sequences by 5-12 cm, two
+  higher by 3-8 cm, the rest about the same). The real ones: three fewer round trips left open on a third level,
+  the height error a little lower in sum; single sequences move both ways, by up to a metre and a half, as the floors
+  open at other times (ADR-0061).
+
+### docs/decisions.md: ADR-0082 · A hand-held rig's plateau is lived on, whatever its calm
+
+- *Elevator-VIGS*: with ADR-0083 and ADR-0084, every simulated sequence has its true number of floors, and of the real
+  ones all but one, where the head's version had four sequences and two with a floor too many.
+
+### docs/decisions.md: ADR-0083 · The IMU's gravity is not tilted by a person's gait
+
+- *Elevator-VIGS*: the three simulated walks without a ride, which kept a false floor (ADR-0059's limit), have one floor;
+  the simulated sequences' trajectory errors fall by a third (with ADR-0082 and ADR-0084).
+
+### docs/decisions.md: ADR-0084 · A ride the IMU opens late is counted from where its push began
+
+**Evidence.** Elevator-VIGS (with ADR-0082 and ADR-0083): the simulated rides lost with ADR-0083 alone measured again
+within decimetres; the scenarios are the same.
+
+### CHANGELOG.md: [Unreleased]
+
+- A hand-held rig picked up or put down (from a table, the floor) is told from a floor change by the floor the LiDAR
+  sees under it staying, and opens no transition: a hand-held rig's walk on its first floor stayed minutes in a
+  transition, and the Elevator-VIGS rigs are put down at every control point. A carried rig's stairs end when its bearer
+  walks on, and a ride the IMU detects must brake as it pushed. On Elevator-VIGS the real sequences' height errors fall,
+  with no false level; the simulated sequences and the scenarios over seeds 1001-1020 are unchanged (ADR-0076).
+
+- `imu.accel_bias: auto | false | [x, y, z]` (ADR-0072, ADR-0074): the accelerometer's offset in its own frame,
+  subtracted from every sample. With a LiDAR the node compares the IMU's gravity with the floors it sees at all
+  headings: an uncalibrated accelerometer tilts the map and every metre walked climbs (a hand-held OAK-D Lite's: about 3
+  cm per metre), which opened false ramps on Elevator-VIGS. `auto` (the default) applies the offset it measures, up to 3
+  deg, and says the list to set; `false` only says it. Known, the IMU's gravity also holds the roll and pitch of every
+  keyframe in the graph (ADR-0073). On the real Elevator-VIGS sequences the height errors fall.
+
+- Out of confined spaces the gyroscope vetoes the LiDAR's turns it did not see: a scan turned about the vertical 10 deg
+  and half the turn away from it takes the gyroscope's rotation and registers the translation only (2 deg and a fifth
+  of the turn for 10 s after a confined space). A ground robot's IMU gives its turn about the vertical before its
+  heading is learned. The gyroscope's heading drift survives a frontend restart, and a learned IMU mounting turns the
+  gyroscope's record instead of clearing it. A ground robot backing into an elevator cabin had turned the floor it
+  reached by 21 deg; the floors of its elevator recordings now lie square with each other. The Elevator-VIGS
+  sequences leave fewer round trips open, and S15's worst ATE goes from 0.089 to 0.062 m; one run of S15 with camera
+  noise at 320x240 (of five) now fails, by the stairwell slide of ADR-0061's Limits (ADR-0080).
+
+- The IMU's gravity is no longer tilted by a person's gait. The gravity tracker corrects the gyroscope with the specific
+  force low-passed over 1 s in the turning body, where it took single samples near 1 g, only some phases of each step:
+  walking, its up went 5-8 deg off the floor and the LiDAR's attitude, bounded within 1 deg of it, followed. The
+  keyframes' gravity in motion (ADR-0073) is corrected by what the accelerometer has differed from the floors the
+  LiDAR sees in motion over the last minutes, at headings all round (`TiltOffset`), also when the profile sets
+  `accel_bias`. A hand-held rig's corridors, which went down 2-3 cm a metre and opened false ramps and floors, are
+  level; the simulated Elevator-VIGS walks without a ride lose their false floor. Over seeds 1001-1020 S11 and S15
+  pass on 19 of 20 (fragile seeds: both pass all of 1021-1040, with the tracker as before and as now) (ADR-0083).
+
+- The live view's path broke at an elevator: in the cabin the odometry stays at the floor it left and the ride's height
+  comes at once with the next floor, which started a new piece of path. The pieces are joined where the floor changed,
+  to the floors' optimized paths and the transitions' trail as drawn, nearest in time (the floor state and the
+  odometry's jump do not arrive together: on a Summit XL recording the first pose on the new floor was still at the old
+  height, on an Elevator-VIGS sequence the ride's height came while the transition was open). Where a floor's path took
+  over part of a transition's trail (stairs whose lower half joined the floor reached), the trail is joined to it at the
+  cut: the step there is what that floor's loop closures corrected (metres on an Elevator-VIGS sequence's stairs down,
+  and on a Summit XL recording where a floor's map came out tilted). Transitions are drawn in cyan and lost tracking in
+  grey, each with its own name in the level line (they were white like the rest on the path, and both "transition /
+  lost" in grey in the level line).
+
+- After an elevator ride the floor reached was mapped turned against the one left (on Elevator-VIGS by tens of degrees
+  on the real sequences that had it): the LiDAR odometry turns wrong in a cabin. In a confined space (95 % of the scan
+  within 3 m) the rotation is now the gyroscope's and the registration solves the translation only; the floor manager
+  holds the odometry's height there (ADR-0060). Those floors now arrive much closer to the one left; maps without a
+  cabin are identical. The gyroscope's record no longer loses up to 20 ms of turn at each scan.
+
+- Elevator rides were lost when the odometry had opened a transition before them (its drift while walking, a jump as the
+  doors closed) and was then lost in the cabin or saw it still: the IMU now takes such a ride, measures it from its
+  onset to the cabin's stop, and leaves what came before on the floor it left (ADR-0059). On Elevator-VIGS every real
+  sequence comes closer to its measured rise or round trip (one that goes up by elevator and down by the stairs closes
+  its loop with its start) and the simulated rides, lost before, are measured. Stairs and steps the odometry tracks are
+  not taken for rides (the IMU's spread), nor is a jolt or a lone brake: the ride whose gentle push a brake ended is
+  found back in 60 s of history.
+
