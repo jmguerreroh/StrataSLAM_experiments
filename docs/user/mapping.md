@@ -25,6 +25,12 @@ strataslam fuse $MAP        # -> $MAP/fused/global_cloud.pcd, floor_transforms.y
 strataslam eval $MAP --gt ~/strataslam_demo   # ATE against trajectory.tum
 ```
 
+Beside the bag, the exporter writes `profile.yaml`: the profile it was given, or without `--profile` the scenario's
+own settings (the tracking-loss timeout of S07, S12 and S14, the wheel odometry of S14 on `/odom`), with the topics
+of the bag and the vocabulary beside it. Its first line is the command that maps the bag. The wheels'
+`nav_msgs/Odometry` carries the velocity in the base frame, and the wheels' and the IMU's messages carry the
+simulator's noise as their covariances, for a filter playing along (`robot_localization`).
+
 With a real camera, step 1 is your robot or `ros2 bag record`, and step 3 drops `features_topic` (the node extracts ORB
 from the colour images). The example profiles with a camera use `fusion.vocabulary: default`, the vocabulary shipped
 with the package (trained on TUM RGB-D, indoor offices). Without any vocabulary the node starts and warns "no
@@ -49,7 +55,8 @@ and nothing starts.
   (relative to it) or `vocabulary:=` at launch. Without one the system still works but visual loop closure is off;
   `save_map` reports how many loops closed and repeats the warning.
 - **Topics.** `/strataslam/odometry`, `/strataslam/path`, `/strataslam/floor_state` (floor, state, transition
-  type), `/strataslam/floor_cloud` (current floor).
+  type), `/strataslam/floor_cloud` (current floor), `/strataslam/map_saved` (where the last map was saved, latched:
+  the live view shows its fused building from there).
 - **TF.** The node owns the frames above the robot's odometry, as a SLAM does in REP-105:
   `map -> floor_<k> -> odom -> base_frame`. `map` (`robot.map_frame`) is the first floor; every other floor hangs from
   it where the robot entered it, as the floor it came from had it on its corrected map, its height included
@@ -82,11 +89,19 @@ and nothing starts.
   a barometer or an IMU) and vertical flight are detected and recorded. With neither an IMU nor a
   barometer an elevator ride is unobservable: a new floor is opened when the session cannot relocalize and the
   transition is recorded as `unknown`; give anchors when fusing (see [fusion](fusion.md)).
+  With a barometer, a walked climb it did not see is taken as the odometry's drift, not as stairs (ADR-0090).
+  **A building of one storey, without an IMU or a barometer**: the same rule makes every tracking loss the camera
+  cannot relocalize from (a blackout of several seconds, a dark room) a floor of its own, in a building that has
+  only one. Say so in the profile: `multifloor.mode: planar` (a ground robot on a flat floor) or `single` (slopes,
+  ramps, a hand-held camera) keep one map, and a loss there opens a session of the same level, joined by the next
+  loop closure. Wheel odometry (`external_odometry`) carries the pose through the loss itself.
 - **Sessions.** After a tracking loss a new session starts; it is reconnected to the floor by loop closure.
 - **Stopping.** Ctrl+C saves the map of the run to `output.map_dir`, live as with `bag:=`, unless nothing was mapped
   since the last `~/save_map`. The map holds every floor in its own frame and, in `global_cloud.pcd`, the whole
   building as the live view showed it at the end: each floor where the odometry left it, with its drift.
-  `strataslam fuse` refines it into `fused/global_cloud.pcd`.
+  `strataslam fuse` refines it into `fused/global_cloud.pcd`; with `output.fuse_on_save: true` in the profile the node
+  does that itself when it saves the map (the map's own files stay as the odometry left them), says what the fusion
+  could not use, and the live view shows the fused building (ADR-0087).
 
 ## Processing a rosbag offline
 
@@ -100,7 +115,10 @@ far. Playing a bag with `ros2 bag play` instead goes through the
 subscriptions' queues: when processing is slower than the sensor, scans are dropped and the result changes from run to
 run (on one recording two single-thread runs received 2179 and 2376 of 5038 scans, and the climbs came out different).
 If you must play the bag (to watch it in another tool), `ros2 bag play -r 0.5` halves the rate and gives the node
-time for every scan; the node logs how many scans it received when it saves the map.
+time for every scan; the node logs how many scans it received when it saves the map. A bag played with `--clock` for
+other nodes that need its time (a `robot_localization` filter fed by it) needs `use_sim_time:=true` in the launch
+too: the node and the viewer then run on the bag's `/clock` (without one, the node warns after 5 s of messages). With
+`bag:=` the launch refuses it, since the node reads the bag itself.
 Offline there is no loss, and the result is identical run after run whatever `runtime.threads` is: the LiDAR
 registration groups its sums the same way with one thread or twenty (ADR-0048), so the map does not depend on the
 machine's number of cores either. It supports LiDAR (3D point clouds, or the sweeps of a 2D scanner with
@@ -120,12 +138,16 @@ ros2 launch strataslam_ros strataslam.launch.py profile:=profile.yaml viewer:=tr
 
 - **3D**: the cloud of each floor in its own colour, the path travelled in white on the floors, in cyan across
   transitions (stairs, ramps, an elevator ride from the floor it left to the one it reached) and in grey while the
-  tracking is lost (a step in the path, joined in cyan, is where a floor's loop closures corrected part of a climb
-  that the rest of the transition, in no floor's map, keeps as the odometry left it); where each transition joins two floors, a cyan marker where it left and a larger one, labelled
+  tracking is lost (a transition, in no floor's map, takes at each end the correction the loop closures made to the
+  floor's path next to it, so it leaves the one and reaches the other); where each transition joins two floors, a
+  cyan marker where it left and a larger one, labelled
   with its type and height (`elevator 0→1 +3.67 m`), where it arrived (`transitions` in the panel, also in the top
   view), and
-  the robot in yellow, with a
-  vertical pole through every level mapped so far that shows where it is from any angle; in magenta, what the
+  the robot in yellow, as a map pin: a
+  vertical pole from where it is up to just above the cloud mapped over it (on any floor), which finds it from any
+  angle (a ball at its foot marks the robot's place), and at its top a flat arrowhead pointing where it faces (its x axis, in the horizontal; the
+  last direction while it faces nearly straight up or down, an octagon before it has one), in metres like the map,
+  so it keeps its shape at any zoom; in the top view, the same arrowhead with a dark border; in magenta, what the
   sensors see right now (the LiDAR scan, the camera's depth) within the extent of the map, so that far returns do
   not move the framing, under `sensor` in the entity tree. One 3D view, so that switching what it shows keeps the camera, with
   the map in layers that the eye of each in the panel shows or hides: `floors`, each floor in its colour (shown; one
@@ -154,7 +176,10 @@ ros2 launch strataslam_ros strataslam.launch.py profile:=profile.yaml viewer:=tr
 
 Everything is drawn in the map frame of the node's TF: each floor where the odometry entered it (with its height
 drift), the robot on the optimized map through the loop closures' correction (ADR-0075); the building as fused is
-the output of `strataslam fuse`. The panel on
+the output of `strataslam fuse`. With `output.fuse_on_save: true`, once the map is saved the fused building opens in a
+3D tab of its own, **Fused building**, each floor in its colour, the live map one tab behind to compare, and the
+fusion's warnings in the log (a transition it rejected, a stacking it could not decide: where that building may be
+wrong). The panel on
 the left lists what is drawn, with an eye to show or hide each item: every floor cloud at once (`floors`), one
 floor, the path or the robot. The timeline at the bottom rewinds the robot, the level line and the log; the clouds,
 the path and the camera images show their latest state (keeping every refresh of them would take gigabytes on a long run). With a bag, processing waits for the window (up to 30 s) so it sees every pose, and

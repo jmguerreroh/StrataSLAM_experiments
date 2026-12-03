@@ -9,6 +9,7 @@
 #include <thread>
 
 #include "strataslam/common/version.hpp"
+#include "strataslam/floors/transition_frame.hpp"
 #include "strataslam/geometry/gravity.hpp"
 #include "strataslam/mapping/colorize.hpp"
 #include "strataslam/mapping/voxel_grid.hpp"
@@ -54,15 +55,21 @@ struct SlamSystem::Impl {
   // sum of w x v dt, sum of up dt.
   std::optional<Eigen::Vector3d> win_v0, last_v;
   std::deque<Eigen::Vector3d> recent_v;  // the last per-frame velocities: their mean is last_v
+  // The base's rate and velocity of the last frames for the gravity tracker (track_turn), and the
+  // stamp of the frame before (0 after a loss or a restart).
+  std::deque<std::pair<Eigen::Vector3d, Eigen::Vector3d>> vel_recent;
+  Timestamp vel_stamp = 0;
   Eigen::Vector3d win_w_x_v = Eigen::Vector3d::Zero(), win_up = Eigen::Vector3d::Zero();
   std::vector<ImuSample> imu_since_update;
-  std::optional<RgbdFrame>
-      last_cam;  // newest camera frame (when the odometry comes from the LiDAR)
-  // A planar scanner with a camera: the frames of the last half second, for the depth of each
-  // keyframe from the image nearest to it in time (ADR-0068). The newest frame is not it: a
-  // camera's stamps may run ahead of the scanner's (100 ms on the Tiago), and frames come every
-  // 30-70 ms.
+  // A LiDAR with a camera: the frames of the last half second, for each keyframe's image (its
+  // keypoints, the colours of its scan, a planar scanner's depth: ADR-0068), the one nearest to it
+  // in time (ADR-0081). The newest frame is not it: a camera's stamps may run ahead of the
+  // scanner's (100 ms on the Tiago) or behind (a ZED's frames come 130-150 ms after their stamps,
+  // the newest one 100-240 ms older than the sweep), and frames come every 30-70 ms.
   std::deque<std::shared_ptr<const RgbdFrame>> recent_cams;
+  // The LiDAR's poses of the last second, in one odometry frame (cleared when the frontend
+  // restarts or is lost): where the base was when a keyframe's image was taken.
+  std::deque<std::pair<Timestamp, gtsam::Pose3>> scan_poses;
   std::map<KeyframeId, std::shared_ptr<const RgbdFrame>> keyframe_images;  // only when colorizing
   // The colours of each keyframe's cloud from its own image, and which points it saw (only when
   // colorizing): a camera's from the pixels its points came from (ADR-0068), a LiDAR's from the
@@ -89,6 +96,7 @@ struct SlamSystem::Impl {
     std::vector<RgbKeypoint> keypoints;
     std::vector<std::optional<Eigen::Vector3d>> p_cam;
     CameraIntrinsics K;
+    gtsam::Pose3 T_base_cam;  // the camera when the image was taken, in the keyframe's base frame
   };
   std::map<KeyframeId, VisualKf> visual_kf;
 
@@ -103,6 +111,8 @@ struct SlamSystem::Impl {
       transit_kfs;  // keyframes created while a transition was open (no floor yet)
   std::map<FloorId, KeyframeId> last_kf_in_graph;  // keyed like the backend's graphs (all floors
                                                    // share one in the control mode)
+  // The keyframe each floor was first reached at: where its level is, in the floor's frame.
+  std::map<FloorId, KeyframeId> level_kf;
   std::optional<gtsam::Pose3> last_pose;
   std::optional<gtsam::Pose3> last_kf_pose;
   Timestamp lost_since = 0;
@@ -125,6 +135,7 @@ struct SlamSystem::Impl {
   // The odometry's attitude over the last minute of tracking out of confined spaces, in the
   // frontend's current frame (cleared at its restarts): the gyroscope's heading drift against it.
   std::deque<std::pair<Timestamp, gtsam::Rot3>> heading_obs;
+  double held_drift = 0.0;      // rad/s: heading_drift() when the odometry's frame last changed
   Timestamp last_confined = 0;  // of the last scan that saw a confined space
   // The IMU's gravity against the floors the LiDAR sees (check_accel_bias): per sample, the
   // horizontal components of their difference in the base frame, and the base's heading.
@@ -134,6 +145,10 @@ struct SlamSystem::Impl {
   std::vector<TiltSample> tilt_samples;
   Timestamp last_tilt_check = 0;
   bool tilt_reported = false;
+  // The accelerometer's 2 s mean against the same floors, over the last minutes
+  // (learn_moving_offset): what the keyframes' gravity in motion is corrected by.
+  TiltOffset moving_tilt;
+  Timestamp last_moving_check = 0;
   // m/s^2, IMU frame: subtracted from every accelerometer sample. The profile's calibration, or
   // the offset measured against the floors with `accel_bias: auto` (ADR-0072, ADR-0074).
   std::optional<Eigen::Vector3d> accel_bias;
@@ -148,6 +163,9 @@ struct SlamSystem::Impl {
   std::optional<Timestamp> lift_trigger;  ///< a lift seen starting, until it settles
   int lift_sign = 0;                      ///< +1 picked up, -1 put down
 
+  /// The floor transition under way, from its start: how the restarts in it moved the odometry's
+  /// frame (ADR-0086).
+  std::optional<TransitionFrame> tr_frame;
   // A floor change in progress whose record is completed by the first keyframe on the new floor.
   struct OpenTransition {
     bool active = false;
@@ -159,6 +177,10 @@ struct SlamSystem::Impl {
         false;  ///< the odometry did not see the height change: use `dz` in the relative pose
     bool tracking_gap = false;  ///< tracking was lost and restarted during the climb
     std::optional<KeyframeId> kf_before;
+    std::optional<TransitionFrame> frame;  ///< from the transition's start (tr_frame)
+    /// The arrival is on the floor's level: its place was seen there, or the transition measured
+    /// the level within its tolerance (level_arrival).
+    bool on_level = false;
   } open_tr;
   // A session whose floor is not known yet (after a tracking loss): placed by relocalization, or
   // on a new floor when relocalization keeps failing.
@@ -177,6 +199,7 @@ struct SlamSystem::Impl {
     base.tracking_loss_timeout = c.multifloor.tracking_loss_timeout;
     base.aerial_platform = c.robot.platform == Platform::Aerial;
     base.ground_platform = c.robot.platform == Platform::Ground;
+    base.handheld_platform = c.robot.platform == Platform::Handheld;
     return base;
   }
 
@@ -367,14 +390,18 @@ struct SlamSystem::Impl {
     while (gyro_att.front().first < stamp - kKeep) gyro_att.pop_front();
   }
 
+  /// The gyroscope's record covers `from` to `to`.
+  bool gyro_covers(Timestamp from, Timestamp to) const {
+    return !gyro_att.empty() && from != 0 && to > from && from >= gyro_att.front().first;
+  }
+
   /// What the body turned from `from` to `to` by the gyroscope (in the body frame at `from`), when
   /// its record covers them and the IMU's mounting can be trusted for it: on a ground robot, only
   /// once its heading has been learned (a TF turned half around reverses the roll and pitch rates).
   std::optional<gtsam::Rot3> gyro_turn(Timestamp from, Timestamp to) const {
     if (!imu_trusted || (cfg.robot.platform == Platform::Ground && !imu_learned))
       return std::nullopt;
-    if (gyro_att.empty() || from == 0 || to <= from || from < gyro_att.front().first)
-      return std::nullopt;
+    if (!gyro_covers(from, to)) return std::nullopt;
     const auto at = [&](Timestamp t) {
       auto it = std::upper_bound(gyro_att.begin(), gyro_att.end(), t,
                                  [](Timestamp v, const auto& e) { return v < e.first; });
@@ -385,9 +412,16 @@ struct SlamSystem::Impl {
 
   /// What the body turned between two frames by the gyroscope, interpolated between its records,
   /// when they cover both stamps (the IMU has reached `to`).
+  /// A ground robot's IMU whose heading is not learned yet (ADR-0058) still measures the turn about
+  /// the vertical, which that heading does not change: the yaw alone, for the LiDAR's scans (an
+  /// elevator ride before the heading was learned had none, and a registration turned 21 deg in one
+  /// scan as the robot backed into the cabin).
   std::optional<gtsam::Rot3> gyro_delta(Timestamp from, Timestamp to) const {
     constexpr Timestamp kSlack = 20'000'000;  // ns: one record step
-    if (!gyro_turn(from, to) || gyro_last + kSlack < to) return std::nullopt;
+    const bool yaw_only = cfg.robot.platform == Platform::Ground && !imu_learned;
+    if (gyro_last + kSlack < to) return std::nullopt;
+    if (yaw_only ? !imu_trusted || !gyro_covers(from, to) : !gyro_turn(from, to))
+      return std::nullopt;
     const auto at = [&](Timestamp t) {
       auto it = std::upper_bound(gyro_att.begin(), gyro_att.end(), t,
                                  [](Timestamp v, const auto& e) { return v < e.first; });
@@ -405,23 +439,56 @@ struct SlamSystem::Impl {
                           static_cast<double>(it->first - std::prev(it)->first),
                       q1);
     };
-    return gtsam::Rot3((at(from).conjugate() * at(to)).toRotationMatrix());
+    const gtsam::Rot3 turn((at(from).conjugate() * at(to)).toRotationMatrix());
+    return yaw_only ? gtsam::Rot3::Yaw(turn.yaw()) : turn;
   }
 
   /// rad/s: how much faster the gyroscope turns about the vertical than the LiDAR odometry, from
-  /// the ends of the last minute out of confined spaces (0 with less than 20 s of it, or beyond
-  /// 1 deg/s: not a drift).
+  /// the ends of the last minute out of confined spaces that the gyroscope's record covers (0
+  /// beyond 1 deg/s: not a drift). With less than 20 s of it since the odometry's frame changed (a
+  /// restart), the one measured before: the drift is the gyroscope's. Until this a restart zeroed
+  /// it for up to a minute, and a 28 s ride in an elevator cabin turned by the whole of a
+  /// 0.2 deg/s bias.
   double heading_drift() const {
-    if (heading_obs.size() < 2) return 0.0;
-    const auto& [t0, R0] = heading_obs.front();
+    if (heading_obs.size() < 2 || gyro_att.empty()) return held_drift;
+    const auto first = std::lower_bound(
+        heading_obs.begin(), heading_obs.end(), gyro_att.front().first,
+        [](const std::pair<Timestamp, gtsam::Rot3>& o, Timestamp t) { return o.first < t; });
+    if (first == heading_obs.end()) return held_drift;
+    const auto& [t0, R0] = *first;
     const auto& [t1, R1] = heading_obs.back();
     const double span = (t1 - t0) * 1e-9;
-    if (span < 20.0) return 0.0;
+    if (span < 20.0) return held_drift;
     const auto turn = gyro_turn(t0, t1);
-    if (!turn) return 0.0;
+    if (!turn) return held_drift;
     // About the world's vertical, whatever the body's axes (a hand-held rig may point one up).
     const double d = gtsam::Rot3::Logmap((R0 * *turn) * R1.inverse()).z() / span;
     return std::abs(d) < M_PI / 180.0 ? d : 0.0;
+  }
+
+  /// The accelerometer's mean over 2 s against the floors the LiDAR sees, over the last minutes
+  /// and at headings all round (a sloping floor reads at each heading the other way and cancels;
+  /// an offset of the IMU's turns with the body and stays): what the keyframes' gravity in motion
+  /// (ADR-0073) is corrected by. The calibration (accel_bias, or measured once by
+  /// check_accel_bias) holds the accelerometer at rest; a hand-held IMU, within 0.2 deg of the
+  /// floors on a table, read 1.5 deg off them in its bearer's hand, and that prior tilted every
+  /// keyframe walked by as much: each corridor went down 2.5 cm a metre in the map (ADR-0083).
+  void learn_moving_offset(const LidarScan& scan, const FrontendResult& r) {
+    if (!cfg.sensors.imu.enabled || !imu_trusted || mgr.in_unobserved_transition()) return;
+    if (cfg.robot.platform == Platform::Ground && !imu_learned) return;  // its tilt's direction
+    if (scan.stamp - last_moving_check < 1'000'000'000 || quasi_static_up()) return;  // in motion
+    last_moving_check = scan.stamp;
+    const auto up = mean_up(2'000'000'000);
+    if (!up) return;
+    const Eigen::Matrix3d R_bl = ext.T_base_lidar.rotation().matrix();
+    const auto n =
+        estimate_up_from_ground_plane(scan.points, R_bl.transpose() * *up, cfg.runtime.seed, 10.0);
+    if (!n) return;
+    if (moving_tilt.add(up->normalized() - R_bl * *n, r.T_odom_base.rotation().yaw()) &&
+        debug_channel("IMU"))
+      log->log(LogLevel::Debug,
+               strprintf("IMU: in motion %.2f deg off the floors",
+                         std::asin(std::min(1.0, moving_tilt.offset().norm())) * 180.0 / M_PI));
   }
 
   /// The accelerometer's offset, measured against the floors (ADR-0072): once a second, up by the
@@ -493,6 +560,7 @@ struct SlamSystem::Impl {
       const Eigen::Vector3d step = imu_sign * imu_scale * add;
       for (auto& m : imu_buf) m.accel -= step;
       gravity.shift_up(-d_med);
+      moving_tilt.reset();  // measured against the accelerometer before the shift
       log->log(LogLevel::Warn,
                strprintf("IMU: its gravity is %.1f deg from the floors the LiDAR sees (median of "
                          "%zu scans at all headings): its accelerometer's offset, applied from now "
@@ -535,6 +603,36 @@ struct SlamSystem::Impl {
       return;
     }
     for (const auto& m : recent) use_imu(m);
+  }
+
+  /// A ground robot's turn, w x v of its mean rate and velocity over the last five frames by the
+  /// odometry (base frame), to the gravity tracker: a sustained one is taken out of the specific
+  /// force (ADR-0089). Means of the same frames: the gyroscope's rate of the moment, times a
+  /// velocity that lags it, was noise. Taken out only while the IMU's mounting can be trusted for
+  /// it, once its heading on the base has been learned (a TF turned half around reads the turn's
+  /// acceleration the other way, and taking it out would double it); until then a fast turn only
+  /// holds the accelerometer back (on the synthetic car, 9 s of turning before the heading was
+  /// learned left a 2 deg lean, a minute to fade). Not for a hand-held or flying sensor: on
+  /// hand-held rigs every way of taking its turns out or holding the accelerometer back moved the
+  /// results both ways and opened a false level, with no gain in all.
+  void track_turn(const FrontendResult& r, Timestamp stamp) {
+    if (cfg.robot.platform != Platform::Ground) return;
+    const double dt = (stamp - vel_stamp) * 1e-9;
+    if (vel_stamp == 0 || dt <= 1e-3 || dt > 0.5) {
+      vel_recent.clear();
+    } else {
+      vel_recent.push_back(
+          {gtsam::Rot3::Logmap(r.delta.rotation()) / dt, r.delta.translation() / dt});
+      if (vel_recent.size() > 5) vel_recent.pop_front();
+      Eigen::Vector3d w = Eigen::Vector3d::Zero(), v = Eigen::Vector3d::Zero();
+      for (const auto& [wi, vi] : vel_recent) {
+        w += wi;
+        v += vi;
+      }
+      const double n = static_cast<double>(vel_recent.size());
+      gravity.set_turn_acceleration(stamp, (w / n).cross(v / n), imu_trusted && imu_learned);
+    }
+    vel_stamp = stamp;
   }
 
   /// The odometry turned the base between the last valid pose and this one: summed over about a
@@ -629,8 +727,13 @@ struct SlamSystem::Impl {
     imu_scale = e->accel_scale;
     imu_buf.clear();
     imu_since_update.clear();
-    gyro_att.clear();  // turned through the old mounting
-    gyro_q = Eigen::Quaterniond::Identity();
+    moving_tilt.reset();  // in the mounting before
+    // The gyroscope's record, turned into the new mounting: through it the rates are dR times the
+    // old ones, so each turn R becomes dR R dR^T. Cleared, the heading drift went unmeasured for a
+    // minute, or was taken from the few seconds after (ADR-0080).
+    const Eigen::Quaterniond qd(dR);
+    for (auto& [t, q] : gyro_att) q = (qd * q * qd.conjugate()).normalized();
+    gyro_q = (qd * gyro_q * qd.conjugate()).normalized();
     if (keep_gravity)
       gravity.rotate(dR);
     else
@@ -749,6 +852,73 @@ struct SlamSystem::Impl {
 
   // ---------------- keyframes ----------------
 
+  /// The image for the LiDAR keyframe at `stamp` (the newest of `scan_poses`): of the frames
+  /// received, the one nearest to it in time that the LiDAR's motion places, and the camera when it
+  /// was taken in the keyframe's base frame (ADR-0081). Older, between the poses of the scans
+  /// around it, as far back as they go; up to 150 ms newer, along the motion of the last scan
+  /// interval (an extrapolation, ADR-0068). Without a scan before it (the start, a restart), within
+  /// 150 ms, taken as at the scan.
+  std::optional<std::pair<std::shared_ptr<const RgbdFrame>, gtsam::Pose3>> keyframe_image(
+      Timestamp stamp) const {
+    constexpr Timestamp kNewer = 150'000'000;  // ns
+    if (scan_poses.empty() || scan_poses.back().first != stamp) return std::nullopt;
+    const gtsam::Pose3& X = scan_poses.back().second;
+    const auto interpolate = [](const gtsam::Pose3& A, const gtsam::Pose3& B, double frac) {
+      return A * gtsam::Pose3::Expmap(gtsam::Pose3::Logmap(A.between(B)) * frac);
+    };
+    // The base at `t` relative to the keyframe's.
+    const auto base_at = [&](Timestamp t) -> std::optional<gtsam::Pose3> {
+      const size_t n = scan_poses.size();
+      if (n < 2) {
+        if (std::llabs(t - stamp) <= kNewer) return gtsam::Pose3();
+        return std::nullopt;
+      }
+      if (t > stamp + kNewer || t < scan_poses.front().first) return std::nullopt;
+      const auto& [ta, A] = scan_poses[n - 2];
+      if (t >= ta) {  // the last interval, or beyond it
+        const double frac = static_cast<double>(t - ta) / static_cast<double>(stamp - ta);
+        return X.between(interpolate(A, X, frac));
+      }
+      for (size_t i = n - 2; i > 0; --i) {
+        const auto& [t0, P0] = scan_poses[i - 1];
+        const auto& [t1, P1] = scan_poses[i];
+        if (t >= t0 && t <= t1)
+          return X.between(
+              interpolate(P0, P1, static_cast<double>(t - t0) / static_cast<double>(t1 - t0)));
+      }
+      return std::nullopt;
+    };
+    std::optional<std::pair<std::shared_ptr<const RgbdFrame>, gtsam::Pose3>> best;
+    for (const auto& c : recent_cams) {
+      if (best && std::llabs(c->stamp - stamp) >= std::llabs(best->first->stamp - stamp)) continue;
+      if (const auto O = base_at(c->stamp)) best.emplace(c, *O * ext.T_base_camera);
+    }
+    return best;
+  }
+
+  /// The first keyframe on a floor reached again by a transition that ended on the floor's level
+  /// (open_tr.on_level): that is where the floor was first reached, at the height its keyframe has
+  /// in the floor's frame. The odometry's height carries the drift it gathered since, on the other
+  /// floors: the keyframes of this session join the floor from that level, not from the drift. A
+  /// ramp round trip through a mezzanine came back to it 2.5 m over its first visit (the odometry
+  /// climbed 3.7 m too much on the way up to the top floor, the barometer had the levels right):
+  /// linked to the first visit by a bridge alone, the mezzanine stood 2.5 m over itself, and the
+  /// floors' fusion took the bridge for the truth and rejected the ramps' transitions. Not a level
+  /// matched only through the uncertainty its transitions gathered: stairs that closed on a
+  /// landing, 3.3 m down a 4.6 m flight (1.05 m from the level), would put the landing on the
+  /// floor and the floor itself, reached a moment later, 3.3 m under it.
+  void level_arrival(const KeyframeInput& in) {
+    const auto lk = level_kf.find(in.floor);
+    if (lk == level_kf.end() || backend.floor_of(lk->second) != in.floor) return;
+    const auto raw = backend.floor_height(in.floor, in.session, in.T_odom_base);
+    if (!raw) return;
+    const double dz = backend.floor(in.floor).pose(lk->second).z() - *raw;
+    backend.level_floor_session(in.floor, in.session, dz);
+    log->log(LogLevel::Info, strprintf("floor %d reached again: its level, %+.2f m from the "
+                                       "odometry's height",
+                                       in.floor, dz));
+  }
+
   void insert_keyframe(const FrontendResult& r, std::vector<Eigen::Vector3f> cloud,
                        const gtsam::Pose3& T_base_sensor, Timestamp stamp,
                        std::optional<VisualKf> vis) {
@@ -785,7 +955,7 @@ struct SlamSystem::Impl {
     if (!in.up_body && imu_trusted && accel_bias && !mgr.in_unobserved_transition() &&
         (cfg.robot.platform != Platform::Ground || imu_learned))
       if (const auto up = mean_up(2'000'000'000)) {
-        in.up_body = *up;
+        in.up_body = (up->normalized() - moving_tilt.offset()).normalized();  // learn_moving_offset
         in.up_sigma = tuning.moving_gravity_sigma;
       }
     if (planar()) in.plane_up = plane_up();
@@ -800,7 +970,11 @@ struct SlamSystem::Impl {
     std::optional<KeyframeId> link = bridge_from;
     if (in.floor >= 0 && !odom_from && !link && last_kf_in_graph.count(key_floor(in.floor)))
       link = last_kf_in_graph[key_floor(in.floor)];
+    if (in.floor >= 0 && open_tr.active && open_tr.on_level && open_tr.to == in.floor &&
+        open_tr.from != open_tr.to)
+      level_arrival(in);
     auto added = backend.add_keyframe(in, odom_from, rel, link);
+    if (in.floor >= 0 && !level_kf.count(in.floor)) level_kf[in.floor] = in.id;
     if (!added) log->log(LogLevel::Error, added.error().message);
     kfs.push_back({in.id, stamp, session, in.floor, T_odom_base});
     last_kf = in.id;
@@ -929,21 +1103,17 @@ struct SlamSystem::Impl {
     t.continuous_tracking = open_tr.continuous && !open_tr.tracking_gap;
     t.covariance = transition_covariance(open_tr.type, t.continuous_tracking);
     if (open_tr.continuous && open_tr.kf_before) {
-      // In the gravity-aligned (yaw only) frames, which is what Pose4 and the fusion assume:
-      // expressed in the tilted body frame of a keyframe that already stands on the foot of a ramp,
-      // the climb would leak into x and the height come out wrong.
-      const auto yaw_frame = [](const gtsam::Pose3& T) {
-        const auto R = T.rotation().matrix();
-        return gtsam::Pose3(gtsam::Rot3::Yaw(std::atan2(R(1, 0), R(0, 0))), T.translation());
-      };
-      const gtsam::Pose3 rel = yaw_frame(backend.keyframe(*open_tr.kf_before).T_odom_base)
-                                   .between(yaw_frame(first_on_new_floor.T_odom_base));
-      const auto R = rel.rotation().matrix();
-      t.relative = std::array<double, 4>{std::atan2(R(1, 0), R(0, 0)), rel.x(), rel.y(),
-                                         open_tr.dz_from_sensor ? open_tr.dz : rel.z()};
+      // The keyframe before was recorded in the frame the odometry had then; the arrival is
+      // tracked in the one the restarts left (ADR-0086: before, a ride's relative pose carried the
+      // graph's correction at the depart, 1.45 m on a recorded ride, and the fusion rejected it).
+      t.relative = transition_relative(
+          backend.keyframe(*open_tr.kf_before).T_odom_base, open_tr.frame,
+          first_on_new_floor.T_odom_base,
+          open_tr.dz_from_sensor ? std::optional<double>(open_tr.dz) : std::nullopt);
     }
     transitions.push_back(t);
     open_tr.active = false;
+    open_tr.frame.reset();
   }
 
   static Eigen::Matrix4d transition_covariance(TransitionType type, bool continuous) {
@@ -1032,9 +1202,12 @@ struct SlamSystem::Impl {
       if (near.size() > kViews) near.resize(kViews);
       std::vector<ColorView> views;
       views.reserve(near.size());
-      for (const auto& [d, j] : near)
-        views.push_back(
-            {(g.pose(j) * ext.T_base_camera).inverse() * Xi, keyframe_images.at(j).get()});
+      for (const auto& [d, j] : near) {
+        const auto v = visual_kf.find(j);
+        const gtsam::Pose3& T_base_cam =
+            v != visual_kf.end() ? v->second.T_base_cam : ext.T_base_camera;
+        views.push_back({(g.pose(j) * T_base_cam).inverse() * Xi, keyframe_images.at(j).get()});
+      }
       colorize_from_views(cloud, views, cfg.sensors.camera.depth_max, 0.3, &k.rgb, &k.seen);
     }
     if (std::find(k.seen.begin(), k.seen.end(), true) == k.seen.end()) return {};
@@ -1073,9 +1246,10 @@ struct SlamSystem::Impl {
         verify_loop_pnp(corr, vis.K, tuning.visual_loop_min_inliers,
                         tuning.visual.tracker.ransac_reprojection_px * pixel_scale(vis.K), 300);
     if (!T_cam_obj) return std::nullopt;
-    // T_cam_obj maps candidate-camera points to the current camera: T_curcam_candcam.
+    // T_cam_obj maps candidate-camera points to the current camera: T_curcam_candcam. Each camera
+    // where it was when its image was taken (ADR-0081).
     const gtsam::Pose3 T_candcam_curcam = T_cam_obj->inverse();
-    return ext.T_base_camera * T_candcam_curcam * ext.T_base_camera.inverse();
+    return cand.T_base_cam * T_candcam_curcam * vis.T_base_cam.inverse();
   }
 
   BowVector bow_of(const VisualKf& vis) const {
@@ -1333,31 +1507,39 @@ struct SlamSystem::Impl {
     const bool height_sensors = pending.height_cues || !cfg.multifloor.enabled;
     // Relocalization may legitimately look at every floor: it decides which floor this session is
     // on. A height gate guards it as it guards every loop (its keyframes' recorded odometry).
-    if (vis && tuning.vocabulary) {
+    // As the loop closures: the LiDAR first, then the camera, each as `loop_closure_from` says;
+    // a camera's candidate verified (and refined) by the LiDAR. Until ADR-0081 a keyframe with an
+    // image was relocalized by the camera alone, unverified: a LiDAR's keyframes seldom had one.
+    // The camera's odometry relocalizes by the camera, as before (its keyframes' clouds are the
+    // camera's).
+    const bool lidar_kf = lidar_fe && modes.odometry == OdometrySource::Lidar && !cur.cloud.empty();
+    const bool lidar_reloc = lidar_kf && modes.loop_closure != LoopSource::Camera;
+    const bool camera_reloc =
+        vis && tuning.vocabulary && (modes.loop_closure != LoopSource::Lidar || !lidar_kf);
+    const auto place = [&](KeyframeId cand, const gtsam::Pose3& rel) {
+      const FloorId target = backend.floor_of(cand);
+      if (target < 0 || (height_sensors && target != pending.from_floor)) return false;
+      place_pending_on(target, cand, cur.id, rel);
+      return true;
+    };
+    if (lidar_reloc) {
+      const ScanContext sc = make_scan_context(cur.cloud, tuning.scan_context);
+      for (auto& [floor_key, db] : sc_db)
+        for (const auto& c : db.query(sc, height_gate_for(cur.id)))
+          if (const auto rel = verify_lidar(cur, c.id, c.match.yaw, nullptr))
+            if (place(c.id, *rel)) return;
+    }
+    if (camera_reloc) {
       const BowVector q = bow_of(*vis);
       for (auto& [floor_key, db] : bow_db) {
         const auto cands =
             db.query(q, cur.session, cur.stamp, 0.0, tuning.bow_min_score,
                      static_cast<size_t>(tuning.bow_max_candidates), height_gate_for(cur.id));
         for (const auto& c : cands) {
-          const auto rel = verify_visual(*vis, c.id);
-          if (!rel) continue;
-          const FloorId target = backend.floor_of(c.id);
-          if (target < 0 || (height_sensors && target != pending.from_floor)) continue;
-          place_pending_on(target, c.id, cur.id, *rel);
-          return;
-        }
-      }
-    } else if (lidar_fe && !cur.cloud.empty()) {
-      const ScanContext sc = make_scan_context(cur.cloud, tuning.scan_context);
-      for (auto& [floor_key, db] : sc_db) {
-        for (const auto& c : db.query(sc, height_gate_for(cur.id))) {
-          const auto rel = verify_lidar(cur, c.id, c.match.yaw, nullptr);
-          if (!rel) continue;
-          const FloorId target = backend.floor_of(c.id);
-          if (target < 0 || (height_sensors && target != pending.from_floor)) continue;
-          place_pending_on(target, c.id, cur.id, *rel);
-          return;
+          auto rel = verify_visual(*vis, c.id);
+          if (rel && modes.verify_loop_with_lidar && lidar_kf)
+            rel = verify_lidar(cur, c.id, 0.0, nullptr, &*rel);
+          if (rel && place(c.id, *rel)) return;
         }
       }
     }
@@ -1451,6 +1633,7 @@ struct SlamSystem::Impl {
   void commit_pending(FloorId floor, std::optional<KeyframeId> bridge) {
     const auto r = backend.promote_to_floor(pending.kfs, floor, bridge);
     if (!r) log->log(LogLevel::Error, r.error().message);
+    if (!pending.kfs.empty() && !level_kf.count(floor)) level_kf[floor] = pending.kfs.front();
     for (KeyframeId id : pending.kfs) {
       for (auto& k : kfs)
         if (k.id == id) k.floor = floor;
@@ -1534,7 +1717,8 @@ struct SlamSystem::Impl {
   /// backend's correction, is not compensated in the manager, so the altitude moves by it.
   /// `rebase_dz` raises it too, as a height the manager has already counted (a ride the IMU or the
   /// barometer measured): the altitude stays, and the odometry's z is the height again.
-  void restart_frontend(double climb_dz = 0.0, bool level = true, double rebase_dz = 0.0) {
+  void restart_frontend(double climb_dz = 0.0, bool level = true, double rebase_dz = 0.0,
+                        std::optional<double> arrival_z = std::nullopt) {
     if (!odom_fe || !last_pose) return;
     gtsam::Pose3 start = corrected_last_pose();
     if (const auto turn = gyro_turn(last_pose_stamp, frame_stamp)) {
@@ -1547,11 +1731,20 @@ struct SlamSystem::Impl {
     }
     // On stairs or a ramp the visible "ground" is the slope: only the IMU may re-level there.
     const gtsam::Pose3 corrected = level ? relevel(start, !mgr.in_observed_transition()) : start;
-    mgr.odometry_rebased(corrected.z() - last_pose->z() + rebase_dz);
+    // `arrival_z`: where the body is known to be (a ground robot off an elevator), whatever the
+    // odometry made of the ride.
+    const double rebase = arrival_z ? *arrival_z - corrected.z() - climb_dz : rebase_dz;
+    mgr.odometry_rebased(corrected.z() - last_pose->z() + rebase);
     const gtsam::Pose3 restart(corrected.rotation(),
-                               corrected.translation() + gtsam::Point3(0, 0, climb_dz + rebase_dz));
+                               corrected.translation() + gtsam::Point3(0, 0, climb_dz + rebase));
     reset_frontend(restart);
+    // The frame changed: a transition's poses from before follow it.
+    for (auto* f : {&tr_frame, &open_tr.frame})
+      if (*f) (*f)->restarted(*last_pose, restart);
+    held_drift = heading_drift();
     heading_obs.clear();  // another frame
+    scan_poses.clear();
+    vel_stamp = 0;  // the first increment after a restart is not the body's motion
     last_pose = restart;
     last_pose_stamp = frame_stamp;
     restart_stamp = frame_stamp;
@@ -1579,7 +1772,9 @@ struct SlamSystem::Impl {
   }
 
   void handle_lost(Timestamp stamp) {
-    last_fe_stamp = 0;  // the next rotation for the IMU mounting starts at the next valid pose
+    last_fe_stamp = 0;   // the next rotation for the IMU mounting starts at the next valid pose
+    vel_stamp = 0;       // and the next turn for the gravity tracker
+    scan_poses.clear();  // the motion while lost is not known
     if (lost_since == 0) lost_since = stamp;
     const double lost_s = (stamp - lost_since) * 1e-9;
     if (mgr.in_unobserved_transition()) {
@@ -1616,6 +1811,7 @@ struct SlamSystem::Impl {
       last_kf.reset();
       last_kf_pose.reset();
       ++session;
+      backend.start_session(session, (stamp - blind_since) * 1e-9);
       lost_since = 0;
       log->log(LogLevel::Warn, "tracking lost: new session (floor pending)");
     }
@@ -1666,6 +1862,7 @@ struct SlamSystem::Impl {
 
   /// Returns the event as it was decided: its arrival may be revised to a level seen again.
   FloorEvent on_floor_event(FloorEvent ev) {
+    bool seen_on_level = false;
     // A new level near an existing one: the place decides (ADR-0073).
     if (ev.kind == FloorEvent::Kind::TransitionEnded && ev.near_level >= 0 && ev.from != ev.to) {
       const double dz_level = mgr.level_altitude(ev.to) - mgr.level_altitude(ev.near_level);
@@ -1676,12 +1873,18 @@ struct SlamSystem::Impl {
                            "measured %.2f m)",
                            ev.near_level, *dz, dz_level));
         ev.to = ev.near_level;
+        seen_on_level = true;
       } else {
         log->log(LogLevel::Info,
                  strprintf("a new level %.2f m from floor %d: not seen as the same place", dz_level,
                            ev.near_level));
       }
     }
+    if (ev.kind == FloorEvent::Kind::TransitionStarted && !tr_frame)
+      tr_frame = TransitionFrame{gtsam::Pose3(), last_pose ? *last_pose : gtsam::Pose3()};
+    // Ended: the frame goes with the transition it closes (open_tr), or nowhere.
+    std::optional<TransitionFrame> ended_frame;
+    if (ev.kind == FloorEvent::Kind::TransitionEnded) std::swap(ended_frame, tr_frame);
     if (ev.kind == FloorEvent::Kind::TransitionStarted)
       log->log(LogLevel::Info,
                std::string("floor transition started") +
@@ -1695,9 +1898,16 @@ struct SlamSystem::Impl {
       // The height change is invisible to the odometry (elevator): restart the frontend now, so
       // that it cannot match the old floor's map against an identical-looking arrival floor. Not
       // re-levelled here: the cabin is about to accelerate; it is at the arrival (TransitionEnded).
+      // A session of its own, as after every restart: the frontend starts again from the pose the
+      // graph corrected, and the motion across it is not the odometry's. Chained by odometry when
+      // the ride proved false (back on the floor it left), the keyframes after it carried the
+      // graph's correction as motion: a hand-held rig walking a building, its IMU suspecting
+      // rides, jumped 4.4 m in 0.2 s after loop closures had corrected its drift.
       restart_frontend(0.0, /*level=*/false);
       last_kf.reset();
       last_kf_pose.reset();
+      ++session;
+      backend.start_session(session, 0.0);  // restarted where it was: not blind
       if (pending.active && pending.kfs.empty()) pending = Pending{};
       return ev;
     }
@@ -1738,6 +1948,10 @@ struct SlamSystem::Impl {
     open_tr.dz = ev.delta_z;
     open_tr.continuous = ev.continuous_tracking;
     open_tr.dz_from_sensor = ev.needs_frontend_reset;
+    open_tr.frame = ended_frame;
+    open_tr.on_level =
+        seen_on_level || std::abs(mgr.level_altitude(ev.from) + ev.delta_z -
+                                  mgr.level_altitude(ev.to)) <= mgr.level_tolerance();
     if (last_kf_on_floor.count(ev.from)) open_tr.kf_before = last_kf_on_floor[ev.from];
     // Returning to a floor that already has keyframes: link with a weak factor in its own graph.
     if (last_kf_on_floor.count(ev.to)) bridge_from = last_kf_on_floor[ev.to];
@@ -1747,10 +1961,17 @@ struct SlamSystem::Impl {
       // told it is no motion (it is not counted twice). Left at the height before the ride, the
       // odometry's z linked a floor reached again by the stairs to its keyframes 15 m off
       // (a recorded walk: back on floor 0, its loop closures with the start were rejected).
-      restart_frontend(0.0, true, ev.reset_dz);
+      // A ground robot rode standing on the cabin's floor: it arrives as high above the new floor
+      // as it left the old one, whatever the odometry made of the cabin (ADR-0086: on a recorded
+      // ride it rose 0.2 m when the doors opened, and the floor reached was mapped that high).
+      std::optional<double> arrival_z;
+      if (cfg.robot.platform == Platform::Ground && open_tr.frame)
+        arrival_z = open_tr.frame->start.z() + ev.delta_z;
+      restart_frontend(0.0, true, ev.reset_dz, arrival_z);
       last_kf.reset();
       last_kf_pose.reset();
       ++session;
+      backend.start_session(session, 0.0);  // restarted where it was: not blind
     }
     if (pending.active && pending.in_transition && ev.continuous_tracking && ev.from != ev.to) {
       // Lost and restarted in the middle of this climb: its keyframes are the rest of the climb, so
@@ -1901,6 +2122,11 @@ struct SlamSystem::Impl {
     }
     fs.baro_height = baro_h;
     fs.imu_vertical_accel = take_vertical_accel();
+    // The floor the last scan saw under a hand-held rig (detect_lift): it tells the device's height
+    // from the floor's.
+    if (r.valid && !r.confined && !lift_hist.empty() &&
+        stamp - lift_hist.back().stamp < 200'000'000)
+      fs.ground_z = lift_hist.back().ground;
     on_floor_event(mgr.update(fs));
   }
 };
@@ -1949,12 +2175,11 @@ void SlamSystem::add_odom(const OdomMeasurement& m) {
 void SlamSystem::add_rgbd(const RgbdFrame& f) {
   auto& s = *impl_;
   if (s.visual_fe && s.modes.odometry != OdometrySource::Camera) {
-    s.last_cam = f;  // keypoints for the next LiDAR keyframe (loop closure candidates, colors)
-    if (s.tuning.lidar.planar_scan) {
-      constexpr Timestamp kKeepCams = 500'000'000;  // ns
-      s.recent_cams.push_back(std::make_shared<const RgbdFrame>(f));
-      while (s.recent_cams.front()->stamp < f.stamp - kKeepCams) s.recent_cams.pop_front();
-    }
+    // For the LiDAR's keyframes: their keypoints (loop closure candidates), colours and, with a
+    // planar scanner, depth. Half a second of them (a bound on memory: colour and depth each).
+    constexpr Timestamp kKeepCams = 500'000'000;  // ns
+    s.recent_cams.push_back(std::make_shared<const RgbdFrame>(f));
+    while (s.recent_cams.front()->stamp < f.stamp - kKeepCams) s.recent_cams.pop_front();
     return;
   }
   if (!s.visual_fe || s.modes.odometry != OdometrySource::Camera) return;
@@ -1996,6 +2221,7 @@ void SlamSystem::add_rgbd(const RgbdFrame& f) {
   s.last_pose_stamp = f.stamp;
   if (r.quality.state == TrackingState::Good) s.last_good = {f.stamp, r.T_odom_base};
   s.learn_imu_mounting(r, f.stamp);
+  s.track_turn(r, f.stamp);
   s.feed_manager(r, f.stamp);
   if (r.is_keyframe) {
     const VisualKeyframeData& kd = s.visual_fe->last_keyframe();
@@ -2007,7 +2233,7 @@ void SlamSystem::add_rgbd(const RgbdFrame& f) {
                                {128, 128, 128}, &kc.seen);
     }
     s.insert_keyframe(r, kd.cloud, s.ext.T_base_camera, f.stamp,
-                      Impl::VisualKf{kd.keypoints, kd.p_cam, kd.K});
+                      Impl::VisualKf{kd.keypoints, kd.p_cam, kd.K, s.ext.T_base_camera});
   }
 }
 
@@ -2059,6 +2285,7 @@ void SlamSystem::add_lidar(const LidarScan& scan) {
   if (r.valid && !r.confined) {
     s.observe_heading(scan.stamp, r.T_odom_base.rotation());
     s.check_accel_bias(scan, r);
+    s.learn_moving_offset(scan, r);
   }
   if (debug_channel("GYRO") && r.valid && f.gyro_delta && R_prev)
     s.log->log(LogLevel::Debug,
@@ -2074,10 +2301,11 @@ void SlamSystem::add_lidar(const LidarScan& scan) {
   if (debug_channel("TRACK"))
     s.log->log(LogLevel::Debug,
                strprintf("scan t=%.2f pts=%zu valid=%d inl=%d fit=%.3f eig=%.4f state=%d "
-                         "yaw=%.2f",
+                         "yaw=%.2f z=%.3f",
                          scan.stamp * 1e-9, scan.points.size(), r.valid, r.quality.inliers,
                          r.quality.fitness, r.quality.min_eigenvalue, int(r.quality.state),
-                         r.valid ? r.T_odom_base.rotation().yaw() * 180.0 / M_PI : 0.0));
+                         r.valid ? r.T_odom_base.rotation().yaw() * 180.0 / M_PI : 0.0,
+                         r.valid ? r.T_odom_base.z() : 0.0));
   if (!r.valid) {
     s.handle_lost(scan.stamp);
     s.feed_manager(r, scan.stamp);
@@ -2085,30 +2313,40 @@ void SlamSystem::add_lidar(const LidarScan& scan) {
   }
   s.lost_since = 0;
   s.last_pose = r.T_odom_base;
-  const Timestamp prev_pose_stamp = s.last_pose_stamp;
   s.last_pose_stamp = scan.stamp;
   if (r.quality.state == TrackingState::Good) s.last_good = {scan.stamp, r.T_odom_base};
   s.learn_imu_mounting(r, scan.stamp);
+  s.track_turn(r, scan.stamp);
   s.feed_manager(r, scan.stamp);
   // Also in a confined scan: a sensor put on the floor sees only what is near (a recorded walk:
   // 17 s unseen, the put-down closed as a ramp and a level). In a cabin the odometry
   // sees no vertical motion, so it cannot look like a lift.
   s.detect_lift(scan, r);
+  // The pose the keyframe takes: the restart's when the frontend restarted at this scan.
+  s.scan_poses.emplace_back(scan.stamp, *s.last_pose);
+  constexpr Timestamp kKeepPoses = 1'000'000'000;  // ns
+  while (s.scan_poses.front().first < scan.stamp - kKeepPoses) s.scan_poses.pop_front();
   if (r.is_keyframe) {
+    // The image nearest to the sweep in time, the camera where it was when it was taken
+    // (ADR-0081): a ZED's newest frame is 100-240 ms older than the sweep, and until this none
+    // within 60 ms of it had arrived: no keypoints, no colours. At 0.5 m/s, 200 ms is 10 cm.
+    const auto image = s.visual_fe ? s.keyframe_image(scan.stamp) : std::nullopt;
     std::optional<Impl::VisualKf> vis;
-    if (s.visual_fe && s.last_cam && std::llabs(s.last_cam->stamp - scan.stamp) < 60'000'000LL) {
-      const VisualObservation obs = make_observation(*s.last_cam, s.tuning.visual.tracker.depth);
-      vis = Impl::VisualKf{obs.keypoints, obs.p_cam, s.last_cam->K};
+    if (image) {
+      const VisualObservation obs = make_observation(*image->first, s.tuning.visual.tracker.depth);
+      vis = Impl::VisualKf{obs.keypoints, obs.p_cam, image->first->K, image->second};
     }
     const KeyframeId id = s.next_kf;
     s.insert_keyframe(r, s.lidar_fe->last_keyframe_cloud(), s.ext.T_base_lidar, scan.stamp, vis);
-    if (vis && s.cfg.fusion.colorize_cloud && s.last_cam && !s.last_cam->rgb.empty()) {
-      const RgbdFrame& img = *s.last_cam;
+    if (!image) return;
+    const RgbdFrame& img = *image->first;
+    const gtsam::Pose3& T_base_cam = image->second;
+    if (s.cfg.fusion.colorize_cloud && !img.rgb.empty()) {
       // The scan's colours from this image, as the map had them at save time (now also live).
       if (const auto* cloud = s.backend.cloud(id)) {
         Impl::KfColors& kc = s.keyframe_colors[id];
-        kc.rgb = colorize_points(*cloud, s.ext.T_base_camera.inverse() * s.ext.T_base_lidar, img.K,
-                                 img.rgb, &img.depth, 0.3, 20.0, {128, 128, 128}, &kc.seen);
+        kc.rgb = colorize_points(*cloud, T_base_cam.inverse() * s.ext.T_base_lidar, img.K, img.rgb,
+                                 &img.depth, 0.3, 20.0, {128, 128, 128}, &kc.seen);
       }
       // Kept for the other keyframes' points at save time, at the profile's scale (ADR-0069).
       if (s.cfg.fusion.colorize_views > 0)
@@ -2116,26 +2354,10 @@ void SlamSystem::add_lidar(const LidarScan& scan) {
             img, static_cast<int>(std::lround(1.0 / s.cfg.fusion.colorize_image_scale))));
     }
     // A planar scanner sees one line of the room: the 3D of the map is the camera's depth, placed
-    // by the scan's pose (ADR-0068), from the image nearest to the sweep in time (within 150 ms).
-    // The base is moved to the image's time along the motion of the last scan interval: at
-    // 0.5 rad/s, 50 ms is 1.4 deg, 12 cm on a wall 5 m away.
-    std::shared_ptr<const RgbdFrame> near;
-    for (const auto& c : s.recent_cams)
-      if (!near || std::llabs(c->stamp - scan.stamp) < std::llabs(near->stamp - scan.stamp))
-        near = c;
-    constexpr Timestamp kDepthWindow = 150'000'000;  // ns
-    if (near && std::llabs(near->stamp - scan.stamp) <= kDepthWindow &&
-        !near->depth.meters.empty()) {
-      gtsam::Pose3 T_kf_cam_base;
-      if (prev_pose_stamp > 0 && scan.stamp > prev_pose_stamp) {
-        const double frac = static_cast<double>(near->stamp - scan.stamp) /
-                            static_cast<double>(scan.stamp - prev_pose_stamp);
-        T_kf_cam_base = gtsam::Pose3::Expmap(gtsam::Pose3::Logmap(r.delta) * frac);
-      }
-      s.depth_clouds[id] =
-          depth_map_cloud(*near, s.tuning.visual.cloud_stride, s.tuning.visual.tracker.depth,
-                          T_kf_cam_base * s.ext.T_base_camera);
-    }
+    // by the scan's pose (ADR-0068).
+    if (s.tuning.lidar.planar_scan && !img.depth.meters.empty())
+      s.depth_clouds[id] = depth_map_cloud(img, s.tuning.visual.cloud_stride,
+                                           s.tuning.visual.tracker.depth, T_base_cam);
   }
 }
 

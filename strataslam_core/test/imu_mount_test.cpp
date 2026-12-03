@@ -204,6 +204,22 @@ TEST(GravityTracker, TurnedWithALearnedMountingItStaysReadyAndRight) {
   EXPECT_NEAR(g.up()->dot(Vector3d::UnitZ()), 1.0, 1e-6);
 }
 
+// Reset (a new mounting): nothing is known until it settles again, and then it reads the new up,
+// with nothing of the old specific force in its low-pass.
+TEST(GravityTracker, AfterAResetItSettlesOnTheNewUp) {
+  GravityTracker g;
+  Timestamp t = 1'000'000'000;
+  for (int i = 0; i < 300; ++i, t += 10'000'000)
+    g.add(t, Vector3d(0, 0, kStandardGravity), Vector3d::Zero());
+  ASSERT_TRUE(g.up().has_value());
+  g.reset();
+  EXPECT_FALSE(g.up().has_value());
+  const Vector3d up = gtsam::Rot3::Pitch(0.3).matrix().transpose() * Vector3d::UnitZ();
+  for (int i = 0; i < 300; ++i, t += 10'000'000) g.add(t, kStandardGravity * up, Vector3d::Zero());
+  ASSERT_TRUE(g.up().has_value());
+  EXPECT_LT(std::acos(std::clamp(g.up()->dot(up), -1.0, 1.0)) * 180.0 / M_PI, 0.5);
+}
+
 TEST(GravityTracker, FollowsATiltAndIgnoresTheRobotsOwnAcceleration) {
   GravityTracker g;
   const double hz = 100.0;
@@ -227,6 +243,154 @@ TEST(GravityTracker, FollowsATiltAndIgnoresTheRobotsOwnAcceleration) {
   ASSERT_TRUE(g.up().has_value());
   EXPECT_LT(error_deg(), 0.5);  // the ramp's tilt, carried by the gyroscope
   EXPECT_LT(worst_deg, 0.75);   // the acceleration (5.8 deg of apparent tilt) moved it little
+}
+
+// A person's gait as the IMU of a hand-held sensor feels it: a vertical bounce of a few m/s^2 at
+// two steps a second with its harmonic (the heel strike), a fore-and-aft surge, and the pitch
+// that goes with them. Fed sample by sample, gated by their magnitude, only some phases of the
+// step corrected the tracker, and their mean was tilted by the surge (several degrees on a
+// recorded walk); low-passed in the turning body, the gait averages out.
+TEST(GravityTracker, AWalkingGaitDoesNotTiltIt) {
+  GravityTracker g;
+  const double hz = 200.0, w = 2.0 * M_PI * 2.0;
+  double worst_deg = 0;
+  for (int i = 0; i <= static_cast<int>(60 * hz); ++i) {
+    const double t = i / hz;
+    const double pitch = 0.05 * std::sin(w * t + 1.0), rate = 0.05 * w * std::cos(w * t + 1.0);
+    const Vector3d a_world(1.0 * std::sin(w * t + 0.4), 0,
+                           2.5 * std::sin(w * t) + 1.2 * std::sin(2 * w * t + 0.7));
+    const gtsam::Rot3 R_wb = gtsam::Rot3::Pitch(pitch);
+    const Vector3d f = R_wb.matrix().transpose() * (a_world + Vector3d(0, 0, kStandardGravity));
+    g.add(1'000'000'000LL + static_cast<Timestamp>(t * 1e9), f, Vector3d(0, rate, 0));
+    if (t > 20 && g.up()) {
+      const Vector3d expected = R_wb.matrix().transpose() * Vector3d::UnitZ();
+      worst_deg = std::max(worst_deg,
+                           std::acos(std::clamp(g.up()->dot(expected), -1.0, 1.0)) * 180.0 / M_PI);
+    }
+  }
+  EXPECT_LT(worst_deg, 0.85);  // 1.2 deg sample by sample
+}
+
+// A car round a spiral ramp, as on a recorded car park: 25 deg/s at 5 m/s for a minute, 3.5 deg
+// up the ramp. The centripetal acceleration, 2.2 m/s^2 sideways, lasts longer than the time
+// constant and does not change the specific force's magnitude much (2 %): up leaned into the turn.
+// Given by the odometry's mean turn it is taken out; one older than the hold is not used.
+TEST(GravityTracker, ATurnHeldLongerThanItsTimeConstantDoesNotLeanItOnceTakenOut) {
+  const double hz = 250.0, w = 25.0 * M_PI / 180.0, speed = 5.0, slope = 3.5 * M_PI / 180.0;
+  const gtsam::Rot3 R_wb = gtsam::Rot3::Pitch(-slope);  // nose up, the base's z off the vertical
+  const Vector3d gyro =
+      R_wb.matrix().transpose() * Vector3d(0, 0, w);  // turning about the vertical
+  const Vector3d v_base(speed, 0, 0);
+  const Vector3d up_true = R_wb.matrix().transpose() * Vector3d::UnitZ();
+  const Vector3d a_turn = gyro.cross(v_base);
+  const Vector3d f = up_true * kStandardGravity + a_turn;  // the IMU's specific force
+  const auto lean_deg = [&](const GravityTracker& g) {
+    return std::acos(std::clamp(g.up()->dot(up_true), -1.0, 1.0)) * 180.0 / M_PI;
+  };
+  GravityTracker plain, given, stale;
+  Timestamp t = 1'000'000'000;
+  for (int i = 0; i < 2 * hz; ++i, t += static_cast<Timestamp>(1e9 / hz))  // parked, then off
+    for (auto* g : {&plain, &given, &stale})
+      g->add(t, up_true * kStandardGravity, Vector3d::Zero());
+  stale.set_turn_acceleration(t, a_turn);  // once, at the start, never again
+  for (int i = 0; i < 60 * hz; ++i, t += static_cast<Timestamp>(1e9 / hz)) {
+    if (i % 25 == 0) given.set_turn_acceleration(t, a_turn);  // the odometry, at 10 Hz
+    for (auto* g : {&plain, &given, &stale}) g->add(t, f, gyro);
+  }
+  ASSERT_TRUE(plain.up() && given.up() && stale.up());
+  EXPECT_GT(lean_deg(plain), 5.0);  // towards atan(2.2 / 9.8) = 12.6 deg (the bias term takes some)
+  EXPECT_LT(lean_deg(given), 0.3);  // the ramp's own tilt, kept
+  EXPECT_GT(lean_deg(stale), 5.0);  // a turn from a minute ago says nothing of the one now
+  // A mounting learned meanwhile: the samples come turned, the turn goes on (the odometry's, in the
+  // base frame, which the samples' frame now is).
+  const Eigen::Matrix3d dR = gtsam::Rot3::Yaw(M_PI).matrix();
+  given.rotate(dR);
+  for (int i = 0; i < 25 * 20; ++i, t += static_cast<Timestamp>(1e9 / hz)) {
+    if (i % 25 == 0) given.set_turn_acceleration(t, dR * a_turn);
+    given.add(t, dR * f, dR * gyro);
+  }
+  EXPECT_LT(std::acos(std::clamp(given.up()->dot(dR * up_true), -1.0, 1.0)) * 180.0 / M_PI, 0.3);
+}
+
+// A corner walked: 1.5 s of turning, too short to be taken out (the estimate's noise cost more than
+// it gave on hand-held recordings): up is exactly as without the turn known, even with a wrong
+// estimate. Not aligned yet, the accelerometer is held back meanwhile, its low-pass taking none of
+// the turn: nothing of it is left.
+TEST(GravityTracker, AShortTurnIsNotTakenOut) {
+  const double hz = 250.0, w = 1.0;
+  const Vector3d gyro(0, 0, w), v(1.4, 0, 0);
+  const Vector3d g_up(0, 0, kStandardGravity);
+  GravityTracker exact, wrong, plain, held;
+  const std::vector<GravityTracker*> all{&exact, &wrong, &plain, &held};
+  Timestamp t = 1'000'000'000;
+  const auto step = [&](const Vector3d& f, const Vector3d& rate) {
+    for (auto* g : all) g->add(t, f, rate);
+    t += static_cast<Timestamp>(1e9 / hz);
+  };
+  for (int i = 0; i < 2 * hz; ++i) step(g_up, Vector3d::Zero());
+  for (int i = 0; i < 1.5 * hz; ++i) {
+    if (i % 25 == 0) {
+      exact.set_turn_acceleration(t, gyro.cross(v));
+      wrong.set_turn_acceleration(t, Vector3d(0, -3.0, 0));  // the other way, and twice as large
+      held.set_turn_acceleration(t, gyro.cross(v), /*aligned=*/false);
+    }
+    step(g_up + gyro.cross(v), gyro);
+  }
+  for (int i = 0; i < 2 * hz; ++i) step(g_up, Vector3d::Zero());  // straight on
+  const auto lean = [](const GravityTracker& g) {
+    return std::acos(std::clamp(g.up()->z(), -1.0, 1.0)) * 180.0 / M_PI;
+  };
+  for (auto* g : all) ASSERT_TRUE(g->up());
+  EXPECT_LT(lean(plain), 1.5);  // 0.9 deg left by the turn, fading with the time constant
+  EXPECT_NEAR(lean(exact), lean(plain), 1e-9);
+  EXPECT_NEAR(lean(wrong), lean(plain), 1e-9);
+  EXPECT_LT(lean(held), 0.1);
+}
+
+// A ground robot's IMU whose heading on the base is not known yet (its samples may be turned about
+// the vertical): the turn's acceleration cannot be taken out, but while it is large the
+// accelerometer does not correct up, which the gyroscope carries. A slow turn corrects as before.
+TEST(GravityTracker, NotAlignedYetAFastTurnHoldsTheAccelerometerBack) {
+  const double hz = 250.0, w = 25.0 * M_PI / 180.0;
+  const Eigen::Matrix3d turned = gtsam::Rot3::Yaw(M_PI).matrix();  // the TF's heading, half round
+  const Vector3d gyro(0, 0, w), v_true(5.0, 0, 0);
+  const Vector3d f = turned * (Vector3d(0, 0, kStandardGravity) + gyro.cross(v_true));
+  GravityTracker held, slow;
+  Timestamp t = 1'000'000'000;
+  for (int i = 0; i < 2 * hz; ++i, t += static_cast<Timestamp>(1e9 / hz))
+    for (auto* g : {&held, &slow}) g->add(t, Vector3d(0, 0, kStandardGravity), Vector3d::Zero());
+  for (int i = 0; i < 60 * hz; ++i, t += static_cast<Timestamp>(1e9 / hz)) {
+    if (i % 25 == 0) {
+      held.set_turn_acceleration(t, gyro.cross(v_true), /*aligned=*/false);
+      slow.set_turn_acceleration(t, Vector3d(0, 0.004, 0), /*aligned=*/false);  // a slow turn
+    }
+    held.add(t, f, turned * gyro);
+    slow.add(t, f, turned * gyro);
+  }
+  ASSERT_TRUE(held.up() && slow.up());
+  EXPECT_LT(std::acos(std::clamp(held.up()->z(), -1.0, 1.0)) * 180.0 / M_PI, 0.3);
+  EXPECT_GT(std::acos(std::clamp(slow.up()->z(), -1.0, 1.0)) * 180.0 / M_PI, 5.0);
+}
+
+// The IMU's up against the floor at headings all round: an offset of the IMU (it turns with the
+// body) is learned; a sloping floor (fixed in the world: in the body it turns the other way with
+// the heading) cancels; at one heading the two cannot be told apart and nothing is learned.
+TEST(TiltOffset, LearnsTheIMUsOwnOffsetAndNotASlope) {
+  const Vector3d body(0.02, -0.01, 0);
+  TiltOffset own, slope, one_way, beyond;
+  for (int i = 0; i < 120; ++i) {
+    const double yaw = 2.0 * M_PI * i / 40.0;  // three turns
+    own.add(body, yaw);
+    const Vector3d world(0.03, 0, 0);
+    slope.add(gtsam::Rot3::Yaw(-yaw).matrix() * world, yaw);
+    one_way.add(body, 0.3);
+    beyond.add(Vector3d(0.07, 0, 0), yaw);  // 4 deg: a TF to fix, not learned
+  }
+  EXPECT_NEAR(own.offset().x(), 0.02, 1e-9);
+  EXPECT_NEAR(own.offset().y(), -0.01, 1e-9);
+  EXPECT_LT(slope.offset().norm(), 0.005);
+  EXPECT_EQ(one_way.offset().norm(), 0.0);
+  EXPECT_EQ(beyond.offset().norm(), 0.0);
 }
 
 namespace {

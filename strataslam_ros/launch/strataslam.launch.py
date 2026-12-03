@@ -1,5 +1,5 @@
 """ros2 launch strataslam_ros strataslam.launch.py profile:=profile.yaml [mode:=map] [features_topic:=...] [vocabulary:=...]
-                                                   [bag:=...] [viewer:=true] [namespace:=robot1]
+                                                   [bag:=...] [viewer:=true] [namespace:=robot1] [use_sim_time:=true]
 
 The profile is validated with the core's own code (pybind11) before any node starts: every error is
 printed as `config error: <path>: <message>` and the launch is aborted.
@@ -39,6 +39,37 @@ def ends_on_viewer_exit(returncode: int | None) -> bool:
     return returncode != VIEWER_ONLY
 
 
+def container_exit_handler(viewer_running: dict):
+    """What the launch does when the SLAM container exits: end with it, or wait for the viewer (ends_on_slam_exit).
+    Nothing when the launch is already ending (Ctrl+C, or a parent launch that includes this one emitted Shutdown):
+    a second Shutdown would make launch_ros shut its ROS adapter down twice, and `ros2 launch` would end with
+    "Cannot shutdown a ROS adapter that is not running" and exit code 1."""
+
+    def on_exit(event, context):  # type: ignore[no-untyped-def]
+        if context.is_shutdown:
+            return None
+        if ends_on_slam_exit(viewer_running["value"]):
+            return [EmitEvent(event=Shutdown(reason="strataslam container exited"))]
+        return [LogInfo(msg="the SLAM has ended: close the viewer window, or press Ctrl+C, to end")]
+
+    return on_exit
+
+
+def viewer_exit_handler(viewer_running: dict):
+    """What the launch does when the viewer exits (ends_on_viewer_exit); nothing when the launch is already ending,
+    whose signal ended the viewer (see container_exit_handler)."""
+
+    def on_exit(event, context):  # type: ignore[no-untyped-def]
+        viewer_running["value"] = False
+        if context.is_shutdown:
+            return None
+        if ends_on_viewer_exit(event.returncode):
+            return [EmitEvent(event=Shutdown(reason="viewer closed"))]
+        return [LogInfo(msg="the viewer was closed; the SLAM goes on (Ctrl+C stops it and saves the map)")]
+
+    return on_exit
+
+
 def _launch_setup(context, *args, **kwargs):
     profile = os.path.expanduser(LaunchConfiguration("profile").perform(context))
     errors, warnings = validate_profile(profile)
@@ -59,6 +90,13 @@ def _launch_setup(context, *args, **kwargs):
         "features_topic": LaunchConfiguration("features_topic").perform(context),
         "bag": os.path.expanduser(LaunchConfiguration("bag").perform(context)),
     }
+    # A bag played with `ros2 bag play --clock`: the node and the viewer run on its /clock, like every other node
+    # playing along (a robot_localization filter). With bag:= the node reads the bag itself and no /clock comes.
+    use_sim_time = LaunchConfiguration("use_sim_time").perform(context).lower() in ("true", "1", "yes")
+    if use_sim_time and params["bag"]:
+        raise RuntimeError("use_sim_time:=true is for a bag played with `ros2 bag play --clock`; bag:= reads the bag "
+                           "itself, in its own time: drop one of the two")
+    params["use_sim_time"] = use_sim_time
     namespace = LaunchConfiguration("namespace").perform(context).strip("/")
     log_level = LaunchConfiguration("log_level").perform(context).lower()
     if log_level not in ("debug", "info", "warn", "error", "fatal"):
@@ -74,7 +112,8 @@ def _launch_setup(context, *args, **kwargs):
                                "(the releases that work with the numpy 1.x of ROS 2 Jazzy)") from None
         # A bag starts once the viewer listens (so it sees every pose), and the floor cloud is sent every second.
         params.update({"wait_for_viewer_s": 30.0, "cloud_period_s": 1.0})
-        viewer = Node(package="strataslam_ros", executable="strataslam_viewer", namespace=namespace, output="screen")
+        viewer = Node(package="strataslam_ros", executable="strataslam_viewer", namespace=namespace, output="screen",
+                      parameters=[{"use_sim_time": use_sim_time}])
         actions.append(viewer)
     else:
         viewer = None
@@ -100,21 +139,11 @@ def _launch_setup(context, *args, **kwargs):
     # refused to run as a duplicate). Without this, a container that exits before its answer to the node load
     # reaches the launch (a race in the ROS 2 service layer) leaves `ros2 launch` waiting for that answer.
     viewer_running = {"value": viewer is not None}
-
-    def on_container_exit(event, context):  # type: ignore[no-untyped-def]
-        if ends_on_slam_exit(viewer_running["value"]):
-            return [EmitEvent(event=Shutdown(reason="strataslam container exited"))]
-        return [LogInfo(msg="the SLAM has ended: close the viewer window, or press Ctrl+C, to end")]
-
-    handlers = [RegisterEventHandler(OnProcessExit(target_action=container, on_exit=on_container_exit))]
+    handlers = [RegisterEventHandler(OnProcessExit(target_action=container,
+                                                   on_exit=container_exit_handler(viewer_running)))]
     if viewer is not None:
-        def on_viewer_exit(event, context):  # type: ignore[no-untyped-def]
-            viewer_running["value"] = False
-            if ends_on_viewer_exit(event.returncode):
-                return [EmitEvent(event=Shutdown(reason="viewer closed"))]
-            return [LogInfo(msg="the viewer was closed; the SLAM goes on (Ctrl+C stops it and saves the map)")]
-
-        handlers.append(RegisterEventHandler(OnProcessExit(target_action=viewer, on_exit=on_viewer_exit)))
+        handlers.append(RegisterEventHandler(OnProcessExit(target_action=viewer,
+                                                           on_exit=viewer_exit_handler(viewer_running))))
     return actions + [container] + handlers
 
 
@@ -129,6 +158,8 @@ def generate_launch_description():
             DeclareLaunchArgument("viewer", default_value="false", description="Live view in Rerun: 3D, top view and level line"),
             DeclareLaunchArgument("namespace", default_value="",
                                   description="Namespace of the node, its topics and services (to run several in one ROS domain)"),
+            DeclareLaunchArgument("use_sim_time", default_value="false",
+                                  description="Run on the /clock of a bag played with `ros2 bag play --clock`"),
             DeclareLaunchArgument("log_level", default_value="info",
                                   description="Log level of the node: debug shows the traces of the STRATASLAM_DEBUG_<CHANNEL> channels"),
             OpaqueFunction(function=_launch_setup),

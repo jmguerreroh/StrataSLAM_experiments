@@ -7,6 +7,10 @@ strataslam export <map_dir> --format grid [--resolution 0.05] [--min-height 0.05
 strataslam eval <map_dir> --gt <ground_truth_dir> [--json]
 ```
 
+With `output.fuse_on_save: true` in the profile the node runs the first command itself, with its defaults, each time
+it saves the map, and the live view shows the result (ADR-0087). Run it again by hand for its options (anchors, a
+floor height prior, `--same-level`): it rewrites `fused/`.
+
 `export --format grid` writes an occupancy grid per floor, `export/floor_<k>.pgm` and `.yaml` as nav2's map_server
 loads them (trinary), in the frame of that floor's cloud. A cell is occupied where the keyframes' points (and, with a
 planar scanner and a camera, their depth clouds) lie between `--min-height` and `--max-height` above the robot's base
@@ -27,6 +31,12 @@ neither IMU nor barometer, a floor opened after a tracking loss) is placed where
 constraint of all, and the report says so (`odometry_placement`): give anchors to place it better. It writes `<map_dir>/fused/`: `floor_transforms.yaml`,
 `global_cloud.pcd` and `fusion_report.yaml` (accepted/rejected constraints, residuals, marginal sigma of
 every floor, warnings such as "floor 2 has no usable rotation constraint").
+
+The structure of every pair of floors (their walls, between 0.4 and 3 m above the floor) is registered too, and laid
+on each other when the fit is unambiguous (ADR-0027): identical floors along a long corridor also fit slid by a
+bay, and the transitions decide between such poses when they rule all but one out (ADR-0088). The report lists the
+stacking it used (`stacking 0<->1`, with the score of the pose the transitions ruled out) and says why it did not use
+one (`ambiguous`, `do not overlap enough`). `--stacking off` leaves it out.
 
 ## Anchors
 

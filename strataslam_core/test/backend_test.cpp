@@ -2,6 +2,8 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
+#include <memory>
 #include <random>
 
 using namespace strataslam;
@@ -175,6 +177,135 @@ TEST(Backend, NewSessionIsBridgedWithAWeakFactor) {
   EXPECT_EQ(edges[0].type, "bridge");
   be.optimize_all();
   EXPECT_NEAR(be.pose_odom(1).x(), 1.0, 0.05);
+}
+
+// A new session after a blind gap: the body walked 12 m and turned 47 deg unseen while the new
+// odometry starts where the old one ended. A loop back to the earlier session that measures the
+// real gap passes the Mahalanobis gate (a fixed 1 m bridge refused it) and places the session.
+TEST(Backend, ALoopAfterABlindGapPassesTheGate) {
+  Backend be(BackendConfig{});
+  const auto at = [](KeyframeId id, double t, const gtsam::Pose3& p, SessionId s) {
+    KeyframeInput k = kf(id, 0, p, s);
+    k.stamp = static_cast<Timestamp>(t * 1e9);
+    return k;
+  };
+  std::vector<gtsam::Pose3> truth;
+  for (int i = 0; i < 10; ++i) {  // session 0: 1 m/s along x, a keyframe a second
+    truth.emplace_back(gtsam::Rot3(), Vector3d(i, 0, 1.2));
+    std::optional<KeyframeId> from;
+    if (i > 0) from = i - 1;
+    ASSERT_TRUE(be.add_keyframe(at(i, i, truth[i], 0), from,
+                                i > 0 ? truth[i - 1].between(truth[i]) : gtsam::Pose3(),
+                                std::nullopt)
+                    .ok());
+  }
+  const gtsam::Pose3 real(gtsam::Rot3::Yaw(47.0 * M_PI / 180.0), Vector3d(17.0, 9.0, 1.2));
+  const gtsam::Pose3 odom(gtsam::Rot3(), Vector3d(9.13, 0, 1.2));  // where the old one ended
+  ASSERT_TRUE(be.add_keyframe(at(10, 21.0, odom, 1), std::nullopt, {}, 9).ok());
+  const auto edges = be.floor(0).edge_records();
+  ASSERT_EQ(edges.back().type, "bridge");
+  EXPECT_NEAR(edges.back().information[15], 1.0 / std::pow(1.4 * 12.0, 2), 1e-9);
+  ASSERT_TRUE(be.add_loop(5, 10, truth[5].between(real)).ok());
+  be.optimize_all();
+  EXPECT_LT((be.pose_odom(10).translation() - real.translation()).norm(), 0.5);
+}
+
+// The bridge's uncertainty follows the blind time and the speed before it; within one session (a
+// floor revisited, measured by the odometry all along) it keeps the base sigmas.
+TEST(Backend, TheBridgeLoosensWithTheBlindTimeOnly) {
+  const auto sigma_t = [](double v, double gap, SessionId s) {
+    Backend be(BackendConfig{});
+    KeyframeInput a = kf(0, 0, gtsam::Pose3(), 0), b = kf(1, 0, gtsam::Pose3(), 0);
+    b.T_odom_base = gtsam::Pose3(gtsam::Rot3(), Vector3d(v, 0, 0));
+    a.stamp = 0;
+    b.stamp = 1'000'000'000;
+    KeyframeInput c = kf(2, 0, b.T_odom_base, s);
+    c.stamp = b.stamp + static_cast<Timestamp>(gap * 1e9);
+    EXPECT_TRUE(be.add_keyframe(a, std::nullopt, {}, std::nullopt).ok());
+    EXPECT_TRUE(be.add_keyframe(b, 0, a.T_odom_base.between(b.T_odom_base), std::nullopt).ok());
+    EXPECT_TRUE(be.add_keyframe(c, std::nullopt, {}, 1).ok());
+    return 1.0 / std::sqrt(be.floor(0).edge_records().back().information[15]);
+  };
+  EXPECT_NEAR(sigma_t(3.0, 6.0, 1), 18.0, 1e-6);       // faster than walking: its own speed
+  EXPECT_NEAR(sigma_t(0.0, 6.0, 1), 1.4 * 6.0, 1e-6);  // stopped: at least walking pace
+  EXPECT_NEAR(sigma_t(1.0, 0.3, 1), 1.0, 1e-6);        // a short gap: the base sigma
+  EXPECT_NEAR(sigma_t(1.0, 60.0, 0), 1.0, 1e-6);       // the same session: the base sigma
+}
+
+// Only the time the odometry was blind loosens a bridge (ADR-0086). A session restarted where the
+// odometry was (an elevator ride: it tracks the cabin, only the height is not its) is not blind,
+// however long it spent on another floor before coming back: a recorded robot rode up, drove 470 s
+// and rode down, and a bridge loosened by those 527 s let a loop 100 degrees off turn the whole
+// return. A tracking loss counts its own blind time, and the sessions in between add up; a session
+// the backend was not told about counts the whole time between the keyframes, as before.
+TEST(Backend, OnlyTheBlindTimeOfTheSessionsInBetweenLoosensTheBridge) {
+  const auto sigmas = [](const std::vector<std::pair<SessionId, double>>& declared) {
+    Backend be(BackendConfig{});
+    for (const auto& [s, blind] : declared) be.start_session(s, blind);
+    KeyframeInput a = kf(0, 0, gtsam::Pose3(), 0), b = kf(1, 0, gtsam::Pose3(), 0);
+    b.T_odom_base = gtsam::Pose3(gtsam::Rot3(), Vector3d(1, 0, 0));
+    a.stamp = 0;
+    b.stamp = 1'000'000'000;
+    KeyframeInput c = kf(2, 0, b.T_odom_base, 2);  // back after 527 s, two sessions later
+    c.stamp = b.stamp + 527'000'000'000LL;
+    EXPECT_TRUE(be.add_keyframe(a, std::nullopt, {}, std::nullopt).ok());
+    EXPECT_TRUE(be.add_keyframe(b, 0, a.T_odom_base.between(b.T_odom_base), std::nullopt).ok());
+    EXPECT_TRUE(be.add_keyframe(c, std::nullopt, {}, 1).ok());
+    const std::vector<double> info = be.floor(0).edge_records().back().information;
+    return std::make_pair(1.0 / std::sqrt(info[0]), 1.0 / std::sqrt(info[15]));
+  };
+  const auto rides = sigmas({{1, 0.0}, {2, 0.0}});  // up and down, followed all along
+  EXPECT_NEAR(rides.first, 0.2, 1e-6);
+  EXPECT_NEAR(rides.second, 1.0, 1e-6);
+  const auto lost = sigmas({{1, 0.0}, {2, 6.0}});  // the ride down, then 6 s lost
+  EXPECT_NEAR(lost.first, 0.3 * 6.0, 1e-6);
+  EXPECT_NEAR(lost.second, 1.4 * 6.0, 1e-6);
+  const auto both = sigmas({{1, 4.0}, {2, 6.0}});  // two losses: their blind times add up
+  EXPECT_NEAR(both.second, 1.4 * 10.0, 1e-6);
+  const auto unknown = sigmas({{2, 0.0}});  // session 1 not declared: the whole time
+  EXPECT_NEAR(unknown.first, M_PI, 1e-6);
+  EXPECT_NEAR(unknown.second, 1.4 * 527.0, 1e-6);
+}
+
+// A floor reached again after the odometry went a long way on another one (ADR-0093): a robot
+// rode up from the elevator of floor 0, drove 390 m on floor 1 and rode down, and its odometry put
+// it 20 m from that elevator. The bridge back loosens across the floor with the distance, so a
+// loop at the elevator passes the gate and places the arrival; its heading and height keep their
+// sigmas, and a loop 100 deg off is refused as before (ADR-0086).
+TEST(Backend, AFloorReachedAgainAfterALongWayLoosensTheBridgeAcrossTheFloorOnly) {
+  const auto build = [](double drift) {
+    BackendConfig cfg;
+    cfg.bridge_drift = drift;
+    auto be = std::make_unique<Backend>(cfg);
+    be->start_session(1, 0.0);  // the rides: restarts the odometry followed
+    be->start_session(2, 0.0);
+    EXPECT_TRUE(be->add_keyframe(kf(0, 0, gtsam::Pose3(), 0), std::nullopt, {}, std::nullopt).ok());
+    for (KeyframeId i = 1; i <= 40; ++i) {  // floor 1: 39 steps of 10 m
+      const gtsam::Pose3 p(gtsam::Rot3(), Vector3d(10.0 * (i - 1), 0, 3.0));
+      const gtsam::Pose3 prev(gtsam::Rot3(), Vector3d(10.0 * (i - 2), 0, 3.0));
+      std::optional<KeyframeId> from;
+      if (i > 1) from = i - 1;
+      EXPECT_TRUE(be->add_keyframe(kf(i, 1, p, 1), from, prev.between(p), std::nullopt).ok());
+    }
+    const gtsam::Pose3 drifted(gtsam::Rot3(), Vector3d(20.0, 5.0, 0.0));
+    EXPECT_TRUE(be->add_keyframe(kf(41, 0, drifted, 2), std::nullopt, {}, 0).ok());
+    return be;
+  };
+  auto be = build(BackendConfig{}.bridge_drift);
+  const std::vector<double> info = be->floor(0).edge_records().back().information;
+  ASSERT_EQ(be->floor(0).edge_records().back().type, "bridge");
+  const double xy = BackendConfig{}.bridge_drift * 390.0;
+  EXPECT_NEAR(1.0 / std::sqrt(info[15]), xy, 1e-6);   // x
+  EXPECT_NEAR(1.0 / std::sqrt(info[18]), xy, 1e-6);   // y
+  EXPECT_NEAR(1.0 / std::sqrt(info[20]), 1.0, 1e-6);  // height: the base sigma
+  EXPECT_NEAR(1.0 / std::sqrt(info[11]), 0.2, 1e-6);  // heading: the base sigma
+  const gtsam::Pose3 off(gtsam::Rot3::Yaw(100.0 * M_PI / 180.0), Vector3d(0, 0, 0));
+  EXPECT_FALSE(be->add_loop(0, 41, off).ok());
+  ASSERT_TRUE(be->add_loop(0, 41, gtsam::Pose3()).ok());
+  be->optimize_all();
+  EXPECT_LT(be->pose_odom(41).translation().norm(), 0.5);
+  // A bridge that ignores the distance holds the arrival 20 m away: the right loop is refused.
+  EXPECT_FALSE(build(0.0)->add_loop(0, 41, gtsam::Pose3()).ok());
 }
 
 // The barometer and the gravity prior are wired into the floor graph with the right sign: with an

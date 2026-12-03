@@ -1,6 +1,94 @@
 # Changelog
 
-## [Unreleased]
+## [0.5.0] - 2026-12-04
+
+### Added
+
+- `ground_lidar_camera_imu_baro`, the template with every sensor for a ground robot in a building with elevators (a
+  Summit XL): 3D LiDAR, RGB-D camera, IMU measuring the rides, barometer and the wheel odometry as the LiDAR's prior,
+  the floors fused when the map is saved.
+
+### Changed
+
+- The live view draws the robot as one arrowhead pointing where it faces, all of it in metres like the map: in 3D at
+  the top of a pole that rises from the robot to just above the cloud over it (a map pin, its head not hidden by the
+  clouds, a ball at its foot), in the top view the same shape with a dark border. The ball and arrow before mixed
+  sizes on screen with lengths in the scene, and the arrow grew long and thin up close and short and fat from afar,
+  and in the top view dwarfed the ball; the pole crossed the whole building.
+- The live view's transitions take the correction of the floors' paths they join: each end of a stairway, ramp or
+  ride is moved by what the floor's loop closures corrected next to it, shared out along it. On a recorded ramp round
+  trip the way up hung in the air with its markers, 3.7 m over the floor reached, whose loop closures had put the
+  robot back on its level; stairs whose lower half joined the floor showed a step at the cut.
+
+### Fixed
+
+- The live view's camera froze now and then: `strataslam/camera_view` took 537 KB with its depth in 32-bit metres,
+  more than a Fast DDS shared-memory segment (512 KB), and as a best-effort message split over UDP it was lost whole
+  whenever a piece was. Its depth is now in millimetres (`16UC1`), 384 KB.
+- With a barometer, the odometry's height drift is no longer taken for stairs: a walked transition whose odometry
+  height exceeds the barometer's by more than its noise and the odometry's own drift explain takes the barometer's
+  (ADR-0090). A Summit XL's 3D LiDAR without its IMU opened 8 and 5 levels for 2 on the campaign's elevator recordings.
+- A ride the IMU suspected and the odometry did not see restarted the frontend without a session of its own: when the
+  ride proved false, the graph's correction at the restart entered the map as motion (a hand-held rig jumped 4.4 m in
+  0.2 s). It now starts a session, like every restart (ADR-0091).
+- A floor reached again kept the odometry's height, with the drift it gathered on the other floors, held to the floor
+  only by a soft bridge: on a ramp round trip through a mezzanine the mezzanine came back 2.5 m over itself and the
+  floors' fusion rejected the ramps. Arriving on a floor's level (its place seen, or the transition's height within
+  the level tolerance) now puts the keyframes on that level (ADR-0092).
+- A floor reached again after a long way on other floors was held by a bridge as tight as after a short one: the
+  odometry put a robot 27 m from the elevator it rode down after 450 m of corridors on two other floors, the loop
+  closures at the arrival were refused and the fusion turned the floor 15 deg. A bridge now loosens across the floor
+  with the distance the odometry went, 0.05 m per metre (`bridge_drift`); its heading and height do not (ADR-0093).
+- The floors' structural stacking took the side of its own best match for another pose and refused it as ambiguous:
+  turned a step about the floor's origin (where it was reached, an elevator, 100 m from the far end of a corridor),
+  the structure swings metres sideways, and the best translation of that heading lay beyond the 3 m that tell one
+  pose from another. A pose now competes only from a peak of its own, with a valley between it and the best one. The
+  search windows of every heading turn about the structure's centre (the fine one could not turn the far end into
+  place before), and a heading's score counts the structure's cells at that heading. On two Summit XL recordings the
+  ground floor lay 5 and 6 deg turned under the others (ADR-0094).
+
+## [0.4.0] - 2026-12-02
+
+### Added
+
+- `output.fuse_on_save` (false by default): when the map is saved the node also fuses its floors into `<map>/fused/`,
+  as `strataslam fuse` does, and logs the fusion's warnings; the live view shows the fused building in a 3D tab of its
+  own, the live map one tab behind. The node says where it saved each map on `strataslam/map_saved` (ADR-0087).
+
+### Changed
+
+- `strataslam fuse` stacks floors whose structure fits elsewhere too (identical floors along a long corridor fit slid
+  by a bay) when the transitions rule those other poses out: they carry their uncertainty to the registration, which
+  judges the ambiguity among the poses they allow (ADR-0088).
+
+### Fixed
+
+- A ground robot turning for long at speed (a car up a spiral ramp: 25 deg/s at 5 m/s) leaned the IMU's gravity
+  11-13 degrees into the turn, and the LiDAR, bounded by it, climbed 21 m for 14 on a recorded car park. A turn
+  sustained for 3 s now has its centripetal acceleration, from the odometry's mean rate and velocity, taken out of
+  it; while the IMU's heading on the base is not learned yet, a fast turn holds the accelerometer back instead.
+  Hand-held and flying sensors are unchanged (ADR-0089).
+- `strataslam.launch.py` included in another launch that ends with a Shutdown event: the exit of the SLAM container
+  (or of the viewer) emitted a second one, launch_ros shut its ROS adapter down twice and `ros2 launch` ended with
+  "Cannot shutdown a ROS adapter that is not running" and exit code 1. The launch no longer acts on those exits when
+  it is already ending.
+
+## [0.3.1] - 2026-11-30
+
+### Fixed
+
+- An elevator ride's relative pose took the keyframe before it in the odometry's frame of then and the first one after
+  it in the frame the restarts left, carrying the graph's correction (1.45 m on a recorded ride): `strataslam fuse`
+  rejected the ride and turned the floor reached. Both are now read in one frame (ADR-0086).
+- A ground robot's floor reached by an elevator inherited the cabin's height error of its LiDAR registration (0.45 m
+  on a recorded ride: floors 4.34 m apart instead of 3.92 m); it now arrives the measured ride above the floor it left
+  (ADR-0086).
+- Back on a floor after an elevator round trip, the link to that floor's earlier keyframes counted the time spent on
+  the other floor as blind (ADR-0085, 0.3.0): a wrong loop closure turned the whole return by 100 degrees on a recorded
+  run, and hand-held elevator rides lost their heights too. Only the time the odometry was blind loosens it now
+  (ADR-0086).
+
+## [0.3.0] - 2026-11-29
 
 ### Removed
 
@@ -19,6 +107,31 @@
 
 ### Added
 
+- ROS 2 Lyrical (Ubuntu 26.04) besides Jazzy, both built and tested by the CI; the scenarios' acceptance is measured
+  on Jazzy, since Lyrical's OpenCV, Eigen and compiler move a run's numbers (over seeds 1001-1020 the same rates but
+  for S16, 18 of 20). The core builds with GTSAM 4.2 and 4.3, which passes a factor's optional Jacobians and its
+  pointers with the standard library instead of Boost (`strataslam/common/gtsam_compat.hpp`); the node links the
+  packages' exported targets (`ament_target_dependencies` is gone in Lyrical) and subscribes its synchronized images
+  with the QoS each `message_filters` takes; the viewer logs with `warning` (`warn` is gone from Lyrical's rclpy, and
+  stopping without saving failed). The tools declare their `test` extra in `pyproject.toml` too: Lyrical's setuptools
+  overrides `setup.py`'s with it, and colcon ran their tests with unittest, which found none. `scripts/install_deps.sh ros` installs the packages of the sourced distribution
+  (`$ROS_DISTRO`), and `scripts/check_install.sh` checks Lyrical with `STRATASLAM_ROS_IMAGE=ros:lyrical`.
+- `strataslam_sim_export_bag` writes `profile.yaml` beside the bag: the profile given, or the scenario's own
+  settings (a tracking-loss timeout, wheel odometry, the platform), with the bag's topics, the vocabulary beside it and
+  the command that maps it. The wheels' `nav_msgs/Odometry` carries its velocity in the base frame, and the wheels'
+  and the IMU's messages the simulator's noise as covariances (the IMU without an orientation, `-1`), for a filter
+  playing along. `profile_to_yaml` (core) writes any configuration as a profile that reads back as itself.
+- `use_sim_time:=true` in `strataslam.launch.py`: the node and the viewer run on the `/clock` of a bag played with
+  `ros2 bag play --clock`, as the other nodes playing along must (a `robot_localization` filter). With `bag:=` the
+  launch refuses it. A node announces its start on `~/instance` in wall-clock time, so that a node on simulated time
+  does not look older than one started before it. With no `/clock` after 5 s of messages (a bag played without
+  `--clock`) it says so once, since everything it publishes is stamped 0 until then.
+- The live view shows where the robot faces: an arrow from its ball along its x axis in the horizontal, in 3D and in
+  the top view, from the odometry's orientation.
+- The node takes colour images in `rgba8` and `bgra8` (a ZED publishes `bgra8`), besides `mono8`, `rgb8` and `bgr8`,
+  and rows padded past their width (`step`). An image it cannot read is said in the log with the encodings it takes.
+- The node reads the per-point time of a LiDAR cloud (for its deskewing) from a field named `timestamp` too, besides
+  `t` and `time`.
 - Core tests of the RGB-D pipeline (`RgbdSystem.*`): a walk round a room seen at the feature level, tracked by the
   camera alone and closed by a visual loop, and a session after a blind second relocalized on its floor. The visual
   frontend, visual loop closure and relocalization were exercised only by the simulator's scenarios, which the coverage
@@ -30,18 +143,18 @@
   and a tracking loss while no height sensor sends is an unobservable change, not a stay on the floor (ADR-0077).
 - A hand-held rig picked up or put down (from a table, the floor) is told from a floor change by the floor the LiDAR
   sees under it staying, and opens no transition: a hand-held rig's walk on its first floor stayed minutes in a
-  transition, and the Elevator-VIGS rigs are put down at every control point. A carried rig's stairs end when its bearer
-  walks on, and a ride the IMU detects must brake as it pushed. On Elevator-VIGS the real sequences' height errors fall,
-  with no false level; the simulated sequences and the scenarios over seeds 1001-1020 are unchanged (ADR-0076).
+  transition, and a surveying rig is put down at every stop. A carried rig's stairs end when its bearer walks on, and a
+  ride the IMU detects must brake as it pushed. Recorded rides with pick-ups measure closer, with no false level; the
+  simulated rides and the scenarios over seeds 1001-1020 are unchanged (ADR-0076).
 - The live view marks where each transition joins two floors: a cyan marker where it left (the foot of an elevator
   ride, the top or foot of stairs and ramps) and a larger one where it arrived, labelled with the type and height the
   node measured (`elevator 0→1 +14.77 m`), in the 3D and the top view (`transitions` in the panel).
 - `imu.accel_bias: auto | false | [x, y, z]` (ADR-0072, ADR-0074): the accelerometer's offset in its own frame,
   subtracted from every sample. With a LiDAR the node compares the IMU's gravity with the floors it sees at all
   headings: an uncalibrated accelerometer tilts the map and every metre walked climbs (a hand-held OAK-D Lite's: about 3
-  cm per metre), which opened false ramps on Elevator-VIGS. `auto` (the default) applies the offset it measures, up to 3
-  deg, and says the list to set; `false` only says it. Known, the IMU's gravity also holds the roll and pitch of every
-  keyframe in the graph (ADR-0073). On the real Elevator-VIGS sequences the height errors fall.
+  cm per metre), which opened false ramps. `auto` (the default) applies the offset it measures, up to 3 deg, and says
+  the list to set; `false` only says it. Known, the IMU's gravity also holds the roll and pitch of every keyframe in the
+  graph (ADR-0073).
 - `external_odometry.prior: auto | true | false` (ADR-0071): with `true` the robot's wheel odometry is the LiDAR's
   motion prior too: it predicts and deskews each scan, carries the pose through a scan the registration loses (no new
   session) and vetoes a degraded registration that leaves it; `auto` keeps it the camera's only, as before. On the
@@ -139,6 +252,30 @@
 - `scripts/install_deps.sh` and `scripts/check_install.sh` (install guide tested in clean containers), `.clang-tidy` with a CI job (ADR-0037), the `ldd` check of linked libraries in `license_audit.py` (ADR-0036).
 
 ### Changed
+- The CI is four workflows, one badge each, so that a break shows where it is: `core` (core, simulator and tools
+  without ROS, coverage, sanitizers), `ROS 2 Jazzy` and `ROS 2 Lyrical` (the install guide in a ROS 2 container,
+  one reusable workflow) and `lint` (format, clang-tidy, ruff, mypy, licences, links). A newer push to a pull request
+  cancels its older runs.
+- Out of confined spaces the gyroscope vetoes the LiDAR's turns it did not see: a scan turned about the vertical 10 deg
+  and half the turn away from it takes the gyroscope's rotation and registers the translation only (2 deg and a fifth
+  of the turn for 10 s after a confined space). A ground robot's IMU gives its turn about the vertical before its
+  heading is learned. The gyroscope's heading drift survives a frontend restart, and a learned IMU mounting turns the
+  gyroscope's record instead of clearing it. A ground robot backing into an elevator cabin had turned the floor it
+  reached by 21 deg; the floors of its elevator recordings now lie square with each other. Recorded round trips by
+  elevator leave fewer open, and S15's worst ATE goes from 0.089 to 0.062 m; one run of S15 with camera
+  noise at 320x240 (of five) now fails, by the stairwell slide of ADR-0061's Limits (ADR-0080).
+- A LiDAR keyframe's image is the one nearest in time that the LiDAR's motion places (older, between the poses of the
+  scans around it; up to 150 ms newer), with the camera where it was then: a camera whose images arrive late (a ZED's, 130-150 ms) left most
+  keyframes of a 3D LiDAR without an image, and the map without colour. Relocalization tries the LiDAR first and then
+  the camera, as `loop_closure_from` says, a camera's candidate verified by the LiDAR (ADR-0081).
+- The IMU's gravity is no longer tilted by a person's gait. The gravity tracker corrects the gyroscope with the specific
+  force low-passed over 1 s in the turning body, where it took single samples near 1 g, only some phases of each step:
+  walking, its up went 5-8 deg off the floor and the LiDAR's attitude, bounded within 1 deg of it, followed. The
+  keyframes' gravity in motion (ADR-0073) is corrected by what the accelerometer has differed from the floors the
+  LiDAR sees in motion over the last minutes, at headings all round (`TiltOffset`), also when the profile sets
+  `accel_bias`. A hand-held rig's corridors, which went down 2-3 cm a metre and opened false ramps and floors, are
+  level; simulated walks without a ride lose their false floor. Over seeds 1001-1020 S11 and S15
+  pass on 19 of 20 (fragile seeds: both pass all of 1021-1040, with the tracker as before and as now) (ADR-0083).
 - Closing the live view's window while the SLAM runs offers to reopen it, to stop the SLAM and save the map, or to
   stop it without saving (asked again, with the floors and keyframes that would be lost). "Close only the viewer"
   is gone: launch without `viewer:=true` to map without a window. The node has `~/discard_map` for it: no save when
@@ -174,9 +311,6 @@
 - `-Wall -Wextra -Werror` on the ROS node and tools.
 - `THIRD_PARTY.md` registers the transitive libraries; `planned` rows removed; matplotlib is the optional extra `plot` (ADR-0036).
 - `docs/user/install.md` rewritten and tested; `docs/data_format.md` documents `fused/`, the optional payload folders and the integrity checks.
-
-### Changed
-
 - The live view's 3D map is one view instead of three tabs: switching between the floors in their colour, the
   height colours and the camera's colours keeps the camera, since each tab had a camera of its own (Rerun 0.22 cannot
   share one). The three are layers (`floors`, `height`, `colour`) that the eye in the panel shows or hides; `height` and
@@ -187,6 +321,23 @@
   `STRATASLAM_RESULTS_SCENARIOS`, and `scripts/run_seeds.py --input` summarizes runs already made.
 ### Fixed
 
+- A session started after a tracking loss was linked to its floor with a fixed 1 m and 0.2 rad, however long the
+  frontend was blind: after a 10 s camera blackout the body was 12 m and 47 deg away, and the loop gate refused every
+  right loop back to the earlier session, leaving the floor in two pieces. The link across a restart now loosens with
+  the blind time, at the speed before the loss (at least 1.4 m/s) and 0.3 rad/s. The scenarios over seeds 1001-1020
+  are unchanged (ADR-0085).
+- `strataslam fuse` applied an elevator's barometric height between the floor frames with the keyframes' heights
+  in them reversed: a floor left at a keyframe above its origin, or reached at one below its own, was placed twice
+  that difference off, against the ride's relative pose, which then rejected it as an outlier. The map a run saves
+  was not affected.
+- A hand-held rig picked up slowly while its bearer walked off, which the lift detection does not trigger on, kept
+  its transition open for the walk and the stairs that followed, which closed minutes later as one ramp. A plateau is
+  now the height kept, not uninterrupted calm (a carried rig's odometry bobs with each step), and one lived on decides:
+  under `plateau_min_change`, on a hand-held rig, the device's height (the floor seen under it unchanged, or a rise
+  steeper than any ramp), else a landing on the way (ADR-0082).
+- A ride the IMU opened late (a robot still rolling into the cabin, a person still settling) was counted from a second
+  before its acceleration crossed the threshold, half its push lost: the brake never matched it and a 19 m ride read
+  3 m. The push is now found back where the acceleration left its rest level (ADR-0084).
 - A session relocalized after a tracking loss entered its floor where the restarted odometry put it, not where the
   relocalization did. The frontend restarts at the pose before the loss, wrong by whatever the body did blind: after
   a turn with no gyroscope, a quarter turn off. The relocalizing loop, measured against that, failed the consistency
@@ -211,9 +362,9 @@
   comes at once with the next floor, which started a new piece of path. The pieces are joined where the floor changed,
   to the floors' optimized paths and the transitions' trail as drawn, nearest in time (the floor state and the
   odometry's jump do not arrive together: on a Summit XL recording the first pose on the new floor was still at the old
-  height, on an Elevator-VIGS sequence the ride's height came while the transition was open). Where a floor's path took
+  height, on a hand-held recording the ride's height came while the transition was open). Where a floor's path took
   over part of a transition's trail (stairs whose lower half joined the floor reached), the trail is joined to it at the
-  cut: the step there is what that floor's loop closures corrected (metres on an Elevator-VIGS sequence's stairs down,
+  cut: the step there is what that floor's loop closures corrected (metres on a hand-held recording's stairs down,
   and on a Summit XL recording where a floor's map came out tilted). Transitions are drawn in cyan and lost tracking in
   grey, each with its own name in the level line (they were white like the rest on the path, and both "transition /
   lost" in grey in the level line).
@@ -276,16 +427,16 @@
   failed on 4 of 20 seeds, the floor reached 3-6 m off). A degenerate registration now leaves the prediction along its
   weak direction by no more than a physical acceleration allows (`max_acceleration`, 30 m/s^2, ADR-0061): S15 and S11
   pass on 20 of 20 seeds, KITTI and the Summit and Tiago bags are unchanged.
-- After an elevator ride the floor reached was mapped turned against the one left (on Elevator-VIGS by tens of degrees
-  on the real sequences that had it): the LiDAR odometry turns wrong in a cabin. In a confined space (95 % of the scan
+- After an elevator ride the floor reached was mapped turned against the one left (by tens of degrees on the
+  recordings that had it): the LiDAR odometry turns wrong in a cabin. In a confined space (95 % of the scan
   within 3 m) the rotation is now the gyroscope's and the registration solves the translation only; the floor manager
   holds the odometry's height there (ADR-0060). Those floors now arrive much closer to the one left; maps without a
   cabin are identical. The gyroscope's record no longer loses up to 20 ms of turn at each scan.
 - Elevator rides were lost when the odometry had opened a transition before them (its drift while walking, a jump as the
   doors closed) and was then lost in the cabin or saw it still: the IMU now takes such a ride, measures it from its
-  onset to the cabin's stop, and leaves what came before on the floor it left (ADR-0059). On Elevator-VIGS every real
-  sequence comes closer to its measured rise or round trip (one that goes up by elevator and down by the stairs closes
-  its loop with its start) and the simulated rides, lost before, are measured. Stairs and steps the odometry tracks are
+  onset to the cabin's stop, and leaves what came before on the floor it left (ADR-0059). Recorded rides come closer to
+  their measured rises or round trips (one that goes up by elevator and down by the stairs closes its loop with its
+  start) and simulated rides, lost before, are measured. Stairs and steps the odometry tracks are
   not taken for rides (the IMU's spread), nor is a jolt or a lone brake: the ride whose gentle push a brake ended is
   found back in 60 s of history.
 - A floor reached again by the stairs after an elevator ride was linked to its keyframes a ride's height off, and its

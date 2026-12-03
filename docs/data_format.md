@@ -24,7 +24,7 @@ marks a complete map. Readers reject any `format_version` other than 1.
 ├── floor_001/ ...
 ├── export/              written by `strataslam export` (optional): the clouds (PCD or PLY), or with `--format grid`
 │                        an occupancy grid per floor, floor_<k>.pgm + floor_<k>.yaml (nav2 map_server, trinary)
-└── fused/               written by `strataslam fuse` (optional)
+└── fused/               written by `strataslam fuse`, or by the node at save time with output.fuse_on_save (optional)
     ├── floor_transforms.yaml   T_map_floor of every floor (Pose4: yaw, x, y, z) and its covariance
     ├── fusion_report.yaml      constraints used/rejected, warnings, same-level candidates
     └── global_cloud.pcd        all floor clouds in the map frame (binary PCD; ADR-0039)
@@ -76,7 +76,8 @@ the format (version 2); until then, copy maps with a tool that verifies them (`r
 `transitions.yaml` → `transitions:` list of `{type, from, to, kf_before, kf_after, delta_z|null,
 covariance (16 values, row-major 4×4, Pose4 tangent order φ, ρx, ρy, ρz), continuous_tracking,
 relative|null}`. `relative` is `[yaw, x, y, z]`: the base pose at `kf_after` relative to the base at
-`kf_before` in the continuous odometry frame (z from the barometer for elevators).
+`kf_before` in the continuous odometry frame (z from the barometer for elevators). `delta_z` is the
+height of the base at `kf_after` above the base at `kf_before`.
 `type` ∈ stairs, ramp, elevator, aerial, unknown.
 
 ## Edges

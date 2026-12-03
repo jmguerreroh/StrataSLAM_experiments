@@ -1,17 +1,11 @@
 // strataslam_node: hosts the ROS-free core pipeline (SlamSystem) behind the topics, services and TF
 // of the plan (section 11). All SLAM logic lives in strataslam_core; this file only converts
 // messages.
-#include <message_filters/subscriber.h>
-#include <message_filters/sync_policies/approximate_time.h>
-#include <message_filters/synchronizer.h>
 #include <pwd.h>
-#include <tf2_ros/buffer.h>
-#include <tf2_ros/transform_broadcaster.h>
-#include <tf2_ros/transform_listener.h>
 #include <unistd.h>
 
 #include <algorithm>
-#include <ament_index_cpp/get_package_share_directory.hpp>
+#include <ament_index_cpp/get_package_share_path.hpp>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -28,6 +22,9 @@
 #include <iomanip>
 #include <map>
 #include <memory>
+#include <message_filters/subscriber.hpp>
+#include <message_filters/sync_policies/approximate_time.hpp>
+#include <message_filters/synchronizer.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <nav_msgs/msg/path.hpp>
 #include <optional>
@@ -45,10 +42,16 @@
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <set>
 #include <sstream>
+#include <std_msgs/msg/string.hpp>
 #include <std_srvs/srv/trigger.hpp>
 #include <string>
 #include <tf2_msgs/msg/tf_message.hpp>
+#include <tf2_ros/buffer.hpp>
+#include <tf2_ros/transform_broadcaster.hpp>
+#include <tf2_ros/transform_listener.hpp>
 #include <thread>
+#include <type_traits>
+#include <utility>
 
 #include "strataslam/config/config_loader.hpp"
 #include "strataslam/frontend/depth_utils.hpp"
@@ -68,6 +71,39 @@ using strataslam::Timestamp;
 namespace sm = sensor_msgs::msg;
 
 namespace {
+
+/// Whether a message_filters subscriber takes an rclcpp::QoS (ROS 2 Lyrical) or only the rmw
+/// profile (Jazzy).
+template <typename Sub, typename = void>
+struct TakesQos : std::false_type {};
+template <typename Sub>
+struct TakesQos<Sub, std::void_t<decltype(std::declval<Sub&>().subscribe(
+                         std::declval<rclcpp::Node*>(), std::declval<const std::string&>(),
+                         std::declval<const rclcpp::QoS&>()))>> : std::true_type {};
+
+template <typename Sub>
+void subscribe(Sub& sub, rclcpp::Node* node, const std::string& topic, const rclcpp::QoS& qos) {
+  if constexpr (TakesQos<Sub>::value)
+    sub.subscribe(node, topic, qos);
+  else
+    sub.subscribe(node, topic, qos.get_rmw_qos_profile());
+}
+
+/// Where the colour of a pixel is in an image of one of the colour encodings the camera takes:
+/// bytes per pixel and the offsets of red, green and blue in them. A ZED publishes bgra8.
+struct ColorLayout {
+  int channels;
+  int r, g, b;
+};
+
+std::optional<ColorLayout> color_layout(const std::string& encoding) {
+  if (encoding == "mono8") return ColorLayout{1, 0, 0, 0};
+  if (encoding == "rgb8") return ColorLayout{3, 0, 1, 2};
+  if (encoding == "bgr8") return ColorLayout{3, 2, 1, 0};
+  if (encoding == "rgba8") return ColorLayout{4, 0, 1, 2};
+  if (encoding == "bgra8") return ColorLayout{4, 2, 1, 0};
+  return std::nullopt;
+}
 
 /// Core logging interface wired to rclcpp.
 class RclcppLogger final : public strataslam::Logger {
@@ -282,7 +318,11 @@ class StrataslamNode : public rclcpp::Node {
                                                          rclcpp::SensorDataQoS().keep_last(1));
     camera_view_pub_ = create_publisher<strataslam_msgs::msg::CameraView>(
         "strataslam/camera_view", rclcpp::SensorDataQoS().keep_last(1));
+    // Where the last map was saved (latched): the live view shows its fused building from there.
+    map_saved_pub_ = create_publisher<std_msgs::msg::String>(
+        "strataslam/map_saved", rclcpp::QoS(1).transient_local().reliable());
 
+    use_sim_time_ = get_parameter("use_sim_time").as_bool();
     if (bag_path_.empty()) create_subscriptions();
     save_srv_ = create_service<std_srvs::srv::Trigger>(
         "~/save_map", [this](const std::shared_ptr<std_srvs::srv::Trigger::Request>,
@@ -391,6 +431,26 @@ class StrataslamNode : public rclcpp::Node {
     return false;
   }
 
+  /// With use_sim_time the node's clock is the /clock of a bag played with `ros2 bag play --clock`.
+  /// Played without it, the clock stays at 0 and everything the node publishes is stamped 0: said
+  /// once, after 5 s of sensor messages (called on their arrival only: a node started before its
+  /// bag waits without a word).
+  void check_sim_clock() {
+    if (!use_sim_time_ || sim_clock_checked_.load()) return;
+    if (get_clock()->now().nanoseconds() != 0) {
+      sim_clock_checked_ = true;
+      return;
+    }
+    const int64_t t = std::chrono::steady_clock::now().time_since_epoch().count();
+    int64_t first = 0;
+    if (first_message_.compare_exchange_strong(first, t)) return;
+    if (std::chrono::steady_clock::duration(t - first) < std::chrono::seconds(5)) return;
+    if (!sim_clock_checked_.exchange(true))
+      RCLCPP_WARN(get_logger(),
+                  "use_sim_time is true but no /clock has come in 5 s of messages: play the bag "
+                  "with `ros2 bag play --clock` (everything published is stamped 0 until then)");
+  }
+
   std::string duplicate_hint() const {
     const char* domain = std::getenv("ROS_DOMAIN_ID");
     return std::string("another ") + get_fully_qualified_name() + " is running in ROS_DOMAIN_ID " +
@@ -403,7 +463,9 @@ class StrataslamNode : public rclcpp::Node {
   /// (transient local); a node that hears of an older one with its name refuses to run, whenever
   /// that happens. The older one never stops because of a newcomer.
   void announce_instance() {
-    instance_.started = now();
+    // The wall clock, not now(): with use_sim_time the node's clock reads 0 until a bag's /clock
+    // arrives, and an instance on simulated time would look older than one started before it.
+    instance_.started = rclcpp::Clock(RCL_SYSTEM_TIME).now();
     instance_.id = std::random_device{}() * 4294967296ULL + std::random_device{}();
     const auto qos = rclcpp::QoS(10).reliable().transient_local();
     instance_pub_ = create_publisher<strataslam_msgs::msg::Instance>("~/instance", qos);
@@ -460,8 +522,9 @@ class StrataslamNode : public rclcpp::Node {
     const bool from_launch = !vocabulary_path_.empty();
     std::string vocabulary = from_launch ? vocabulary_path_ : cfg_.fusion.vocabulary;
     if (vocabulary == "default") {  // the one shipped with the package (ADR-0054)
-      vocabulary = ament_index_cpp::get_package_share_directory("strataslam_ros") +
-                   "/vocabularies/tum_rgbd.bin";
+      vocabulary = (ament_index_cpp::get_package_share_path("strataslam_ros") / "vocabularies" /
+                    "tum_rgbd.bin")
+                       .string();
     }
     vocabulary = expand_home(vocabulary);
     if (!vocabulary.empty()) {
@@ -548,17 +611,17 @@ class StrataslamNode : public rclcpp::Node {
     const auto qos = rclcpp::SensorDataQoS();
     const auto& s = cfg_.sensors;
     if (s.camera.enabled) {
-      depth_sub_.subscribe(this, s.camera.depth_topic, qos.get_rmw_qos_profile());
-      info_sub_.subscribe(this, s.camera.info_topic, qos.get_rmw_qos_profile());
+      subscribe(depth_sub_, this, s.camera.depth_topic, qos);
+      subscribe(info_sub_, this, s.camera.info_topic, qos);
       if (!features_topic_.empty()) {
-        feat_sub_.subscribe(this, features_topic_, qos.get_rmw_qos_profile());
+        subscribe(feat_sub_, this, features_topic_, qos);
         feat_sync_ = std::make_unique<message_filters::Synchronizer<FeatPolicy>>(
             FeatPolicy(10), depth_sub_, feat_sub_, info_sub_);
         feat_sync_->registerCallback(std::bind(&StrataslamNode::on_features_guarded, this,
                                                std::placeholders::_1, std::placeholders::_2,
                                                std::placeholders::_3));
       } else {
-        rgb_sub_.subscribe(this, s.camera.rgb_topic, qos.get_rmw_qos_profile());
+        subscribe(rgb_sub_, this, s.camera.rgb_topic, qos);
         rgb_sync_ = std::make_unique<message_filters::Synchronizer<RgbPolicy>>(
             RgbPolicy(10), depth_sub_, rgb_sub_, info_sub_);
         rgb_sync_->registerCallback(std::bind(&StrataslamNode::on_rgb_guarded, this,
@@ -567,31 +630,38 @@ class StrataslamNode : public rclcpp::Node {
       }
     }
     if (s.lidar.enabled && s.lidar.type == strataslam::LidarType::Planar)
-      scan_sub_ = create_subscription<sm::LaserScan>(
-          s.lidar.topic, qos,
-          [this](sm::LaserScan::ConstSharedPtr m) { guard("lidar", [&] { dispatch_scan(m); }); });
+      scan_sub_ = create_subscription<sm::LaserScan>(s.lidar.topic, qos,
+                                                     [this](sm::LaserScan::ConstSharedPtr m) {
+                                                       check_sim_clock();
+                                                       guard("lidar", [&] { dispatch_scan(m); });
+                                                     });
     else if (s.lidar.enabled)
       lidar_sub_ = create_subscription<sm::PointCloud2>(
           s.lidar.topic, qos, [this](sm::PointCloud2::ConstSharedPtr m) {
+            check_sim_clock();
             guard("lidar", [&] { dispatch_cloud(m); });
           });
     if (s.imu.enabled)
       imu_sub_ = create_subscription<sm::Imu>(s.imu.topic, qos, [this](sm::Imu::ConstSharedPtr m) {
+        check_sim_clock();
         guard("imu", [&] { on_imu(*m); });
       });
     if (s.barometer.enabled)
       baro_sub_ = create_subscription<sm::FluidPressure>(
           s.barometer.topic, qos, [this](sm::FluidPressure::ConstSharedPtr m) {
+            check_sim_clock();
             guard("barometer", [&] { on_baro(*m); });
           });
     if (s.barometer.enabled && !s.barometer.reference_topic.empty())
       baro_ref_sub_ = create_subscription<sm::FluidPressure>(
           s.barometer.reference_topic, qos, [this](sm::FluidPressure::ConstSharedPtr m) {
+            check_sim_clock();
             guard("barometer reference", [&] { on_baro_reference(*m); });
           });
     if (s.external_odometry.enabled && !s.external_odometry.topic.empty())
       ext_odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
           s.external_odometry.topic, qos, [this](nav_msgs::msg::Odometry::ConstSharedPtr m) {
+            check_sim_clock();
             guard("external odometry", [&] { on_ext_odom(*m); });
           });
     if (s.external_odometry.enabled && !s.external_odometry.frame.empty())
@@ -605,12 +675,14 @@ class StrataslamNode : public rclcpp::Node {
   void on_features_guarded(const sm::Image::ConstSharedPtr& depth,
                            const strataslam_msgs::msg::FeatureFrame::ConstSharedPtr& feat,
                            const sm::CameraInfo::ConstSharedPtr& info) {
+    check_sim_clock();
     queue_frame(stamp_ns(depth->header.stamp), [this, depth, feat, info] {
       guard("camera features", [&] { on_features(depth, feat, info); });
     });
   }
   void on_rgb_guarded(const sm::Image::ConstSharedPtr& depth, const sm::Image::ConstSharedPtr& rgb,
                       const sm::CameraInfo::ConstSharedPtr& info) {
+    check_sim_clock();
     queue_frame(stamp_ns(depth->header.stamp),
                 [this, depth, rgb, info] { guard("camera", [&] { on_rgb(depth, rgb, info); }); });
   }
@@ -1080,21 +1152,24 @@ class StrataslamNode : public rclcpp::Node {
     g.width = static_cast<int>(rgb->width);
     g.height = static_cast<int>(rgb->height);
     g.data.resize(static_cast<size_t>(g.width) * g.height);
-    const bool mono = rgb->encoding == "mono8";
-    const bool bgr = rgb->encoding == "bgr8", rgb8 = rgb->encoding == "rgb8";
-    if (!mono && !bgr && !rgb8) {
+    const auto layout = color_layout(rgb->encoding);
+    if (!layout || rgb->step < rgb->width * static_cast<uint32_t>(layout->channels) ||
+        rgb->data.size() < static_cast<size_t>(rgb->step) * rgb->height) {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
-                           "unsupported color encoding '%s' (mono8, rgb8, bgr8)",
+                           "unsupported color image '%s' (mono8, rgb8, bgr8, rgba8, bgra8)",
                            rgb->encoding.c_str());
       return;
     }
+    const bool mono = layout->channels == 1;
+    // The pixel at (row, column): rows are `step` bytes apart (a driver may pad them).
+    const auto px = [&](size_t i) {
+      return &rgb->data[(i / g.width) * rgb->step + (i % g.width) * layout->channels];
+    };
     for (size_t i = 0; i < g.data.size(); ++i) {
-      if (mono)
-        g.data[i] = rgb->data[i];
-      else
-        g.data[i] = static_cast<uint8_t>(0.299 * rgb->data[3 * i + (bgr ? 2 : 0)] +
-                                         0.587 * rgb->data[3 * i + 1] +
-                                         0.114 * rgb->data[3 * i + (bgr ? 0 : 2)]);
+      const uint8_t* p = px(i);
+      g.data[i] = mono ? p[0]
+                       : static_cast<uint8_t>(0.299 * p[layout->r] + 0.587 * p[layout->g] +
+                                              0.114 * p[layout->b]);
     }
     // Only keypoints with a depth can become landmarks of the RGB-D tracker: detect them there.
     const auto with_depth = strataslam::valid_depth_mask(f.depth, cfg_.sensors.camera.depth_min,
@@ -1104,8 +1179,12 @@ class StrataslamNode : public rclcpp::Node {
       f.rgb.width = g.width;
       f.rgb.height = g.height;
       f.rgb.data.resize(g.data.size() * 3);
-      for (size_t i = 0; i < g.data.size(); ++i)
-        for (int c = 0; c < 3; ++c) f.rgb.data[3 * i + c] = rgb->data[3 * i + (bgr ? 2 - c : c)];
+      for (size_t i = 0; i < g.data.size(); ++i) {
+        const uint8_t* p = px(i);
+        f.rgb.data[3 * i] = p[layout->r];
+        f.rgb.data[3 * i + 1] = p[layout->g];
+        f.rgb.data[3 * i + 2] = p[layout->b];
+      }
     }
     process_rgbd(f, rgb.get());
   }
@@ -1143,31 +1222,37 @@ class StrataslamNode : public rclcpp::Node {
     const auto& cam = cfg_.sensors.camera;
     v.depth.width = static_cast<uint32_t>(f.depth.width / step);
     v.depth.height = static_cast<uint32_t>(f.depth.height / step);
-    v.depth.encoding = "32FC1";
-    v.depth.step = v.depth.width * 4;
+    // Millimetres in 16 bits: the view stays under the 512 KB of a Fast DDS shared-memory segment
+    // (a 320 x 240 view with its depth in 32-bit metres took 537 KB, went by UDP in fragments, and
+    // as a best-effort message was lost whole whenever one was: the live view's camera froze).
+    v.depth.encoding = "16UC1";
+    v.depth.step = v.depth.width * 2;
     v.depth.data.resize(static_cast<size_t>(v.depth.step) * v.depth.height);
     for (uint32_t r = 0; r < v.depth.height; ++r) {
       for (uint32_t c = 0; c < v.depth.width; ++c) {
-        float z = f.depth.meters[static_cast<size_t>(r * step) * f.depth.width + c * step];
-        if (!(z >= cam.depth_min && z <= cam.depth_max)) z = 0.f;
-        std::memcpy(&v.depth.data[(static_cast<size_t>(r) * v.depth.width + c) * 4], &z, 4);
+        const float z = f.depth.meters[static_cast<size_t>(r * step) * f.depth.width + c * step];
+        const uint16_t mm = (z >= cam.depth_min && z <= cam.depth_max)
+                                ? static_cast<uint16_t>(std::min(65535.f, std::round(z * 1000.f)))
+                                : 0;
+        std::memcpy(&v.depth.data[(static_cast<size_t>(r) * v.depth.width + c) * 2], &mm, 2);
       }
     }
-    const bool bgr = rgb && rgb->encoding == "bgr8";
-    if (rgb && static_cast<int>(rgb->width) == f.depth.width &&
-        static_cast<int>(rgb->height) == f.depth.height &&
-        (bgr || rgb->encoding == "rgb8" || rgb->encoding == "mono8")) {
-      const int ch = rgb->encoding == "mono8" ? 1 : 3;
+    const auto layout = rgb ? color_layout(rgb->encoding) : std::nullopt;
+    if (layout && static_cast<int>(rgb->width) == f.depth.width &&
+        static_cast<int>(rgb->height) == f.depth.height) {
+      const int ch = layout->channels == 1 ? 1 : 3;
       v.image.width = v.depth.width;
       v.image.height = v.depth.height;
       v.image.encoding = ch == 1 ? "mono8" : "rgb8";
       v.image.step = v.image.width * ch;
       v.image.data.resize(static_cast<size_t>(v.image.step) * v.image.height);
+      const int rgb_offsets[3] = {layout->r, layout->g, layout->b};
       for (uint32_t r = 0; r < v.image.height; ++r) {
         const uint8_t* src = &rgb->data[static_cast<size_t>(r * step) * rgb->step];
         uint8_t* dst = &v.image.data[static_cast<size_t>(r) * v.image.step];
         for (uint32_t c = 0; c < v.image.width; ++c)
-          for (int k = 0; k < ch; ++k) dst[c * ch + k] = src[c * step * ch + (bgr ? 2 - k : k)];
+          for (int k = 0; k < ch; ++k)
+            dst[c * ch + k] = src[c * step * layout->channels + rgb_offsets[k]];
       }
     }
     // Without camera tracking (LiDAR odometry) the keypoints only serve loop closures.
@@ -1224,7 +1309,7 @@ class StrataslamNode : public rclcpp::Node {
         fy = &f;
       else if (f.name == "z")
         fz = &f;
-      else if (f.name == "t" || f.name == "time")
+      else if (f.name == "t" || f.name == "time" || f.name == "timestamp")
         ft = &f;
     }
     if (!fx || !fy || !fz) return;
@@ -1685,6 +1770,12 @@ class StrataslamNode : public rclcpp::Node {
         get_logger(),
         "save_map: %s (%zu keyframes, %zu loop closures accepted, lidar scans received: %zu)",
         res->message.c_str(), slam_->keyframes().size(), slam_->loops().size(), lidar_received_);
+    if (w && cfg_.output.fuse_on_save) fuse_saved_map(dir, map);
+    if (w) {
+      std_msgs::msg::String saved;
+      saved.data = dir;
+      map_saved_pub_->publish(saved);
+    }
     // Said again at the end: the warning at start-up scrolls away, and a map without loops looks
     // like a failed SLAM.
     if (visual_loops_off_) {
@@ -1693,6 +1784,21 @@ class StrataslamNode : public rclcpp::Node {
                   "(set fusion.vocabulary in "
                   "the profile or pass vocabulary:=)");
     }
+  }
+
+  /// output.fuse_on_save: the floors fused into one building in `<dir>/fused/`, as `strataslam
+  /// fuse` would (ADR-0087). What the fusion could not use is said: a rejected transition or an
+  /// ambiguous stacking is where the building it shows may be wrong.
+  void fuse_saved_map(const std::string& dir, const strataslam::MapData& map) {
+    const auto fused = strataslam::fuse_and_write(dir, map);
+    if (!fused) {
+      RCLCPP_WARN(get_logger(), "save_map: the floors were not fused: %s",
+                  fused.error().message.c_str());
+      return;
+    }
+    RCLCPP_INFO(get_logger(), "save_map: %zu floor(s) fused into %s/fused", map.floors.size(),
+                dir.c_str());
+    for (const auto& w : fused.value().warnings) RCLCPP_WARN(get_logger(), "fusion: %s", w.c_str());
   }
 
   void on_mark_floor_change(const strataslam_msgs::srv::MarkFloorChange::Request& req,
@@ -1744,6 +1850,9 @@ class StrataslamNode : public rclcpp::Node {
   rclcpp::TimerBase::SharedPtr startup_failed_timer_;
   std::string profile_path_, vocabulary_path_, features_topic_, profile_text_;
   bool visual_loops_off_ = false;  ///< loops would come from the camera, but there is no vocabulary
+  bool use_sim_time_ = false;      ///< see check_sim_clock
+  std::atomic<bool> sim_clock_checked_{false};
+  std::atomic<int64_t> first_message_{0};  ///< steady-clock ticks of the first message (0: none)
   double cloud_period_s_ = 5.0;
   std::map<int, double> view_voxel_;  ///< voxel of each floor's published cloud (see publish_cloud)
   std::chrono::steady_clock::time_point cloud_not_before_{};  ///< see publish_cloud
@@ -1776,6 +1885,7 @@ class StrataslamNode : public rclcpp::Node {
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;
   rclcpp::Publisher<strataslam_msgs::msg::FloorState>::SharedPtr state_pub_;
   rclcpp::Publisher<sm::PointCloud2>::SharedPtr cloud_pub_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr map_saved_pub_;
   DepthSub depth_sub_, rgb_sub_;
   InfoSub info_sub_;
   FeatSub feat_sub_;

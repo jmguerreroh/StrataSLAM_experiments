@@ -11,6 +11,7 @@ Jazzy, `rerun-sdk==0.22.1` with `pyarrow==16.0.0`, the releases that work with i
 
 from __future__ import annotations
 
+import bisect
 import time
 from pathlib import Path
 from typing import Any
@@ -38,9 +39,36 @@ KEYPOINT_CLASSES = [(0, "unmatched", (230, 40, 40)), (1, "matched, rejected", (2
 # The views fit what is drawn: the live scan (far returns that change every frame) is cut to the map's extent
 # plus this margin, so the framing follows the map and does not jump with each scan.
 SENSOR_MARGIN_M = 1.0
-# The robot's pole in 3D crosses every level mapped so far: from below the lowest point to above the highest.
-POLE_BELOW_M, POLE_ABOVE_M = 1.0, 3.0
-ROBOT_RADIUS, POLE_RADIUS = 14.0, 3.0  # UI points: the ball stands out around the pole
+# The robot in 3D is a map pin: a pole from where it is up to just above the cloud over it, and at its top the mark,
+# where no cloud hides it (at the robot's height the floor's and the walls' points covered it). The pole's lower end is
+# the robot's place, its floor the level it is on. It rises POLE_ABOVE_M above the highest point mapped within
+# PIN_RADIUS_M of the robot (cells of PIN_CELL_M), not above the whole map: on the ground floor of a tall building the
+# pole crossed every floor above even where none was over the robot.
+POLE_ABOVE_M = 0.5
+PIN_CELL_M = 1.0
+PIN_RADIUS_M = 1.5
+PIN_SAMPLE = 200_000  # points of a floor that its columns' heights are taken from
+POLE_RADIUS = 3.0  # UI points: the pole finds the robot from afar, a line keeping its look at any zoom
+# The robot: a flat arrowhead with a notch at its back (a navigation app's), centred on where it is and pointing where
+# it faces, wholly in the scene's units: the camera's distance scales all of it alike. An arrow from a ball, its
+# length in metres and the ball and its thickness in UI points (Rerun sizes only radii in UI points), grew long and
+# thin up close and short and fat from afar, and in the top view dwarfed the ball or vanished under it. In 3D it is
+# filled, ROBOT_MARK_M long, with a thin dark outline that keeps it apart from light clouds. In the top view, which
+# frames the whole map, it is an outline TOPDOWN_MARK_SHARE of what the view draws long (at least ROBOT_MARK_M); an
+# invisible frame round the map, as far out as the mark reaches, keeps it from moving the framing (one pointing out of
+# the map at its edge zoomed the view out and in as the robot turned). Without a direction yet, an octagon. In 3D it is
+# the head of the robot's pin (POLE_ABOVE_M).
+ROBOT_MARK_M = 1.5
+TOPDOWN_MARK_SHARE = 0.04
+OUTLINE_RADIUS = 1.5  # UI points
+OUTLINE_COLOUR = (40, 40, 40)
+# The top view has no filled shapes: the outline is drawn yellow over a wider dark one, a dark border either side.
+TOPDOWN_MARK_RADIUS, TOPDOWN_BORDER_RADIUS = 2.5, 4.0  # UI points
+# A ball at the pin's foot, where the robot is: in metres too, about a robot's size.
+ROBOT_BASE_M = 0.3
+# The arrowhead in the robot's frame (x forward, y left), in lengths of the mark: tip, back left, notch, back right.
+ARROWHEAD = np.array([(0.55, 0.0), (-0.45, 0.375), (-0.15, 0.0), (-0.45, -0.375)])
+OCTAGON = 0.4 * np.array([(np.cos(a), np.sin(a)) for a in np.arange(8) * np.pi / 4])
 # Top view layering (Rerun draws 2D points above lines by default): clouds, live scan, path, transitions, robot.
 DRAW_SENSOR, DRAW_PATH, DRAW_TRANSITION, DRAW_ROBOT = 35.0, 40.0, 45.0, 50.0
 # Where floors join: a transition's arrival (labelled with its type and height) and its departure, in UI points.
@@ -50,8 +78,8 @@ KEYPOINT_RADIUS = 3.0  # UI points
 PATH_PERIOD_S = 0.25  # the paths are re-sent at most this often (wall clock): they grow with the run
 JOIN_WINDOW_S = 10.0  # s: a join meets a floor's path or a transition's trail only at a point this near its time (a floor
 # reached gets its first keyframe once the transition settles, 3 s after on a Summit XL elevator recording)
-# s: a transition's trail cut by a floor's path (the part of a climb that joined the floor) is joined to it when the
-# floor's path has a point this near the cut in time.
+# s: a floor's path corrects the end of a transition's trail (the part of a climb that joined the floor, a floor reached)
+# when it has a point this near that end in time.
 CUT_WINDOW_S = 2.0
 TRANSIT_MARGIN_S = 0.5  # s around a floor's keyframes whose transition poses its path replaces (a keyframe's spacing)
 TOPDOWN_MAX_POINTS = 300_000
@@ -76,10 +104,71 @@ def height_colours(z: NDArray[np.float32], lo: float, hi: float) -> NDArray[np.u
     return rgb
 
 
+def robot_mark(heading: tuple[float, float] | None) -> NDArray[np.float64]:
+    """The robot's mark, unit length, centred on it (N x 2, map frame, x y): the arrowhead turned to `heading` (a
+    horizontal direction, any length), or the octagon without one."""
+    if heading is None or float(np.hypot(*heading)) <= 1e-6:
+        return OCTAGON.copy()
+    c, s = np.asarray(heading, dtype=np.float64) / float(np.hypot(*heading))
+    rot: NDArray[np.float64] = ARROWHEAD @ np.array([[c, s], [-s, c]])
+    return rot
+
+
+def column_tops(points: NDArray[np.float32], cell: float, sample: int) -> dict[tuple[int, int], float]:
+    """The highest point of a cloud in each cell of `cell` metres (x, y), from at most `sample` of its points; the
+    top 0.5 % of heights is left out, so that a stray point does not lift the robot's pin."""
+    p = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+    if len(p) > sample:
+        p = p[:: int(np.ceil(len(p) / sample))]
+    if not len(p):
+        return {}
+    p = p[p[:, 2] <= np.percentile(p[:, 2], 99.5)]
+    ij = np.floor(p[:, :2] / cell).astype(np.int64)
+    keys, inverse = np.unique(ij, axis=0, return_inverse=True)
+    tops = np.full(len(keys), -np.inf)
+    np.maximum.at(tops, inverse.reshape(-1), p[:, 2])
+    return {(int(i), int(j)): float(z) for (i, j), z in zip(keys, tops)}
+
+
+def mark_triangles(n: int) -> list[tuple[int, int, int]]:
+    """A fan from the first vertex: the arrowhead's two halves either side of the notch (4 vertices), or the octagon."""
+    return [(0, i, i + 1) for i in range(1, n - 1)]
+
+
 def floor_colour(floor: int) -> tuple[int, int, int]:
     if floor >= 0:
         return FLOOR_COLOURS[floor % len(FLOOR_COLOURS)]
     return LOST_COLOUR if floor == LOST else TRANSIT_COLOUR
+
+
+def fused_building(map_dir: Path) -> tuple[NDArray[np.float32], NDArray[np.uint8], list[str]] | None:
+    """The building `strataslam fuse` made of a saved map (`<map>/fused/`, also written at save time with
+    `output.fuse_on_save`): every floor's cloud placed by the fusion, each point in its floor's colour, and the fusion's
+    warnings (a rejected transition, an ambiguous stacking: where the building may be wrong). None when the map was
+    not fused."""
+    import yaml
+
+    from strataslam_tools import mapio
+
+    placed = mapio.read_fused(map_dir)
+    if not placed:
+        return None
+    points: list[NDArray[np.float32]] = []
+    colours: list[NDArray[np.uint8]] = []
+    for f in mapio.read_manifest(map_dir)["floors"]:
+        floor, cloud = int(f["id"]), Path(map_dir) / f["dir"] / "floor_cloud.pcd"
+        if floor not in placed or not cloud.exists():
+            continue
+        theta, t = placed[floor]
+        p, _ = mapio.read_pcd(cloud)
+        points.append(mapio.apply_pose4(theta, t, p).astype(np.float32))
+        colours.append(np.tile(np.array(floor_colour(floor), dtype=np.uint8), (len(p), 1)))
+    report = Path(map_dir) / "fused" / "fusion_report.yaml"
+    doc = yaml.safe_load(report.read_text()) if report.exists() else None
+    warnings = [str(w) for w in ((doc or {}).get("warnings") or [])]
+    if not points:
+        return np.zeros((0, 3), dtype=np.float32), np.zeros((0, 3), dtype=np.uint8), warnings
+    return np.concatenate(points), np.concatenate(colours), warnings
 
 
 def _floor_name(floor: int) -> str:
@@ -106,19 +195,36 @@ class LiveView:
         elif spawn:
             rr.spawn()
         self._camera = False
+        # The fused building of the saved map (points, colours), in a 3D tab of its own once the map is saved.
+        self._fused: tuple[NDArray[np.float32], NDArray[np.uint8]] | None = None
         self._floor_clouds: dict[int, NDArray[np.float32]] = {}  # latest cloud of each floor (sent again on reopen)
+        self._columns: dict[int, dict[tuple[int, int], float]] = {}  # each floor's highest point per cell (the pin)
+        # What the top view draws of each floor: its box (top-view coordinates, every point), what the view frames.
+        self._topdown_boxes: dict[int, tuple[NDArray[np.float32], NDArray[np.float32]]] = {}
         self._floor_colours: dict[int, NDArray[np.uint8]] = {}  # the camera's colours of those clouds, when they have
         self._colour = False  # some cloud came with colours: the tab "3D: colour" is in the layout
         self._send_static()
         self._baro_styled = False
         self._strips: dict[int, list[list[tuple[float, float, float]]]] = {}  # floor -> path pieces
         self._transit_t: list[list[float]] = []  # the stamps of the points of the transitions' pieces (floor -1)
+        # The trail as drawn (_drawn_transit), worked out again only once the paths have changed since (_version).
+        self._version = 0
+        self._trail: tuple[list[list[tuple[float, float, float]]], list[list[float]]] = ([], [])
+        self._trail_version = -1
+        # Every pose drawn, by stamp: what a floor's path corrected at a keyframe is the keyframe less the pose then.
+        self._pose_t: list[float] = []
+        self._pose_xyz: list[tuple[float, float, float]] = []
+        # The floors' paths by stamp (_floor_point_near), sorted again once a floor's path came (_paths_version).
+        self._paths_version = 0
+        self._index: tuple[list[float], list[tuple[float, float, float]]] = ([], [])
+        self._index_version = -1
         self._last_floor: int | None = None
         # Where the floor changed (time, floor left, floor reached, last pose before, first pose after), drawn as a
         # transition from the path left to the path reached. An elevator ride the odometry did not see (the cabin does
         # not move against the LiDAR) is all here: its height comes at once.
         self._joins: list[tuple[float, int, int, tuple[float, float, float], tuple[float, float, float]]] = []
         self._last_xyz: tuple[float, float, float] | None = None
+        self._heading: tuple[float, float] | None = None  # the last direction the robot faced (kept while unknown)
         # The stamps of each floor's optimized path, piece by piece as in _strips: where a join meets it.
         self._path_times: dict[int, list[list[float]]] = {}
         # The transitions that changed floor, as the node closed them: (time, type, from, to, height).
@@ -149,6 +255,7 @@ class LiveView:
         self._baro_styled = False
         for floor, p in self._floor_clouds.items():
             self._log_floor_cloud(floor, p)
+        self._log_fused()
         self._log_height_layer()
         self._log_colour_layer()
         self._dirty = True
@@ -167,15 +274,21 @@ class LiveView:
                 rrb.Spatial2DView(origin="/depth", name="Depth used"),
                 column_shares=[2, 1, 1],
             )
+        # One 3D view, so that one camera looks at every layer of the map: each floor in its colour (`floors`, shown),
+        # coloured by height (`height`) and with the camera's colours (`colour`, when the map has them), the last two
+        # hidden; the eye of each in the panel shows or hides it.
+        live: Any = rrb.Spatial3DView(origin="/world", name="3D (layers in the panel: floors, height, colour)",
+                                      overrides={"world/height": [rrb.components.Visible(False)],
+                                                 "world/colour": [rrb.components.Visible(False)]})
+        if self._fused is not None:
+            # Once the map is saved and fused: its building in a tab of its own, in front; the live map, as the
+            # odometry left it, one tab behind to compare (Rerun 0.22 cannot hide the floors under `world` for it).
+            live = rrb.Tabs(rrb.Spatial3DView(origin="/fused", name="Fused building (strataslam fuse)"), live,
+                            active_tab=0)
         self.rr.send_blueprint(rrb.Blueprint(
             rrb.Vertical(
                 rrb.Horizontal(
-                    # One 3D view, so that one camera looks at every layer of the map: each floor in its colour
-                    # (`floors`, shown), coloured by height (`height`) and with the camera's colours (`colour`, when
-                    # the map has them), the last two hidden; the eye of each in the panel shows or hides it.
-                    rrb.Spatial3DView(origin="/world", name="3D (layers in the panel: floors, height, colour)",
-                                      overrides={"world/height": [rrb.components.Visible(False)],
-                                                 "world/colour": [rrb.components.Visible(False)]}),
+                    live,
                     rrb.Vertical(
                         rrb.Spatial2DView(origin="/topdown", name="Top view"),
                         rrb.TimeSeriesView(origin="/levels", name="Level line (z over time)",
@@ -225,19 +338,35 @@ class LiveView:
 
     # ---- data ----
 
-    def pose(self, t: float, xyz: tuple[float, float, float], floor: int) -> None:
-        """A robot position in the map frame; `floor` -1 while in a transition or lost."""
+    def pose(self, t: float, xyz: tuple[float, float, float], floor: int,
+             heading: tuple[float, float] | None = None) -> None:
+        """A robot position in the map frame; `floor` -1 while in a transition or lost. `heading`: where it faces, a
+        horizontal direction in the map frame (x, y), drawn as an arrow from the ball; none, no arrow."""
         rr = self.rr
         self._time(t)
         colour = floor_colour(floor)
         x, y, z = xyz
-        rr.log("world/robot", rr.Points3D([xyz], colors=[ROBOT_COLOUR], radii=self._radius(ROBOT_RADIUS)))
-        top = max(z, self._z_top if self._z_top is not None else z) + POLE_ABOVE_M
-        bottom = min(z, self._z_bottom if self._z_bottom is not None else z) - POLE_BELOW_M
-        rr.log("world/robot/pole", rr.LineStrips3D([[(x, y, bottom), (x, y, top)]], colors=[ROBOT_COLOUR],
+        over = self._column_top(x, y)
+        top = max(z, over if over is not None else z) + POLE_ABOVE_M
+        rr.log("world/robot/pole", rr.LineStrips3D([[(x, y, z), (x, y, top)]], colors=[ROBOT_COLOUR],
                                                    radii=self._radius(POLE_RADIUS)))
-        rr.log("topdown/robot", rr.Points2D([(x, -y)], colors=[ROBOT_COLOUR], radii=self._radius(8.0),
-                                            draw_order=DRAW_ROBOT))
+        rr.log("world/robot/base", rr.Points3D([xyz], colors=[ROBOT_COLOUR], radii=[ROBOT_BASE_M]))  # metres
+        if heading is not None and float(np.hypot(*heading)) > 1e-6:
+            self._heading = heading
+        shape = robot_mark(self._heading)
+        m3 = shape * ROBOT_MARK_M + (x, y)
+        rr.log("world/robot/mark", rr.Mesh3D(vertex_positions=[(u, v, top) for u, v in m3],
+                                             triangle_indices=mark_triangles(len(shape)),
+                                             vertex_colors=[ROBOT_COLOUR] * len(shape)))
+        rr.log("world/robot/outline", rr.LineStrips3D([[(u, v, top) for u, v in np.vstack([m3, m3[:1]])]],
+                                                      colors=[OUTLINE_COLOUR], radii=self._radius(OUTLINE_RADIUS)))
+        m2 = shape * self._topdown_mark_m() + (x, y)
+        outline = [[(u, -v) for u, v in np.vstack([m2, m2[:1]])]]
+        rr.log("topdown/robot/border", rr.LineStrips2D(outline, colors=[OUTLINE_COLOUR],
+                                                       radii=self._radius(TOPDOWN_BORDER_RADIUS),
+                                                       draw_order=DRAW_ROBOT - 1.0))
+        rr.log("topdown/robot/mark", rr.LineStrips2D(outline, colors=[ROBOT_COLOUR],
+                                                     radii=self._radius(TOPDOWN_MARK_RADIUS), draw_order=DRAW_ROBOT))
         if floor != self._last_floor:  # a new piece of path, joined to the last one as a transition
             if self._last_floor is not None:  # and a gap in the level line of the floor just left
                 rr.log(self._series_path(self._last_floor), rr.Clear(recursive=False))
@@ -248,6 +377,10 @@ class LiveView:
                 self._transit_t.append([])
             self._last_floor = floor
         self._strips[floor][-1].append(xyz)
+        i = bisect.bisect_right(self._pose_t, t)  # two sources can come a little out of order
+        self._pose_t.insert(i, t)
+        self._pose_xyz.insert(i, xyz)
+        self._version += 1
         self._last_xyz = (x, y, z)
         if floor == -1:
             self._transit_t[-1].append(t)
@@ -274,6 +407,7 @@ class LiveView:
             pieces = [s for s in self._strips.get(floor, []) if len(s) >= 2]
             colour = PATH_COLOUR if floor >= 0 else floor_colour(floor)
             if floor == -1:
+                pieces = [s for s in self._drawn()[0] if len(s) >= 2]
                 pieces = pieces + [[self._path_point(a, t, p), self._path_point(b, t, q)] for t, a, b, p, q in self._joins]
                 pieces = pieces + self._cut_joins()
             rr.log(f"world/path/{name}", rr.LineStrips3D(pieces, colors=[colour], radii=self._radius(2.0)),
@@ -333,21 +467,81 @@ class LiveView:
 
     def _floor_point_between(self, t0: float, t1: float, nearest: float) -> tuple[float, float, float] | None:
         """The point of any floor's optimized path stamped within [t0, t1], the nearest in time to `nearest`."""
-        best: tuple[float, tuple[float, float, float]] | None = None
-        for floor, stamps in self._path_times.items():
-            for piece, times in zip(self._strips.get(floor, []), stamps):
-                for point, s in zip(piece, times):
-                    if t0 <= s <= t1 and (best is None or abs(s - nearest) < best[0]):
-                        best = (abs(s - nearest), point)
-        return None if best is None else best[1]
+        found = self._floor_point_near(t0, t1, nearest)
+        return None if found is None else found[1]
+
+    def _floor_point_near(self, t0: float, t1: float,
+                          nearest: float) -> tuple[float, tuple[float, float, float]] | None:
+        """The stamp and the point of any floor's optimized path within [t0, t1], the nearest in time to `nearest`."""
+        if self._index_version != self._paths_version:  # every point of the floors' paths, by stamp
+            pairs = sorted((s, point) for floor, stamps in self._path_times.items()
+                           for piece, times in zip(self._strips.get(floor, []), stamps)
+                           for point, s in zip(piece, times))
+            self._index = ([s for s, _ in pairs], [point for _, point in pairs])
+            self._index_version = self._paths_version
+        stamps, points = self._index
+        lo, hi = bisect.bisect_left(stamps, t0), bisect.bisect_right(stamps, t1)
+        if lo >= hi:
+            return None
+        i = bisect.bisect_left(stamps, nearest, lo, hi)
+        k = min((j for j in (i - 1, i) if lo <= j < hi), key=lambda j: abs(stamps[j] - nearest))
+        return stamps[k], points[k]
+
+    def _drawn(self) -> tuple[list[list[tuple[float, float, float]]], list[list[float]]]:
+        """The trail as drawn (_drawn_transit), worked out once for every change of the paths."""
+        if self._trail_version != self._version:
+            self._trail = self._drawn_transit()
+            self._trail_version = self._version
+        return self._trail
+
+    def _drawn_transit(self) -> tuple[list[list[tuple[float, float, float]]], list[list[float]]]:
+        """The transitions' trail as drawn, with its stamps: each piece moved by the correction the floors' optimized
+        paths made next to it. The trail is the poses as they came; a floor's path, next to it in time (within
+        CUT_WINDOW_S), is where the floor's loop closures put the robot, and how far that is from the pose drawn at the
+        same time is what the graph corrected there. Each end of a piece takes the correction next to it, shared out
+        along the piece by time, so a trail that drifted (a ramp up 3.7 m too high on a recorded round trip, the
+        floor reached put right by its loop closures) leaves the one path and reaches the other instead of hanging
+        off them. What the robot moved is not corrected: an elevator ride the odometry did not see stays the join it
+        is. An end with no path near keeps its pose (the live piece, where the robot is)."""
+        pieces: list[list[tuple[float, float, float]]] = []
+        stamps: list[list[float]] = []
+        for piece, times in zip(self._strips.get(-1, []), self._transit_t):
+            if not piece:  # the live piece, before its first pose
+                pieces.append(list(piece))
+                stamps.append(list(times))
+                continue
+            t0, t1 = times[0], times[-1]
+            d0 = self._correction(t0 - CUT_WINDOW_S, t0, t0)
+            d1 = self._correction(t1, t1 + CUT_WINDOW_S, t1)
+            span = t1 - t0
+            bent = []
+            for point, s in zip(piece, times):
+                w = (s - t0) / span if span > 0.0 else 0.0
+                q = np.asarray(point, dtype=float) + (1.0 - w) * d0 + w * d1
+                bent.append((float(q[0]), float(q[1]), float(q[2])))
+            pieces.append(bent)
+            stamps.append(list(times))
+        return pieces, stamps
+
+    def _correction(self, t0: float, t1: float, nearest: float) -> NDArray[np.float64]:
+        """What the floors' optimized paths corrected at their point within [t0, t1] nearest in time to `nearest`: that
+        point less the pose drawn at its stamp. Zero with no such point, or no pose drawn then."""
+        found = self._floor_point_near(t0, t1, nearest)
+        if found is None or not self._pose_t:
+            return np.zeros(3)
+        s, point = found
+        i = bisect.bisect_right(self._pose_t, s)  # the pose drawn at the keyframe's stamp (a tie: the later)
+        j = min((k for k in (i - 1, i) if 0 <= k < len(self._pose_t)), key=lambda k: (abs(self._pose_t[k] - s), -k))
+        if abs(self._pose_t[j] - s) > TRANSIT_MARGIN_S:
+            return np.zeros(3)
+        return np.subtract(point, self._pose_xyz[j])
 
     def _cut_joins(self) -> list[list[tuple[float, float, float]]]:
         """Where a floor's path took over part of a transition's trail (stairs whose lower half joined the floor
-        reached), the trail and the path meet at the cut: the trail as the odometry left it, the path as the floor's
-        loop closures corrected it. They are joined there, so that the path goes on and the step between the two
-        shows (on a recorded walk, 2.1 m on the stairs back to floor 0)."""
+        reached), the trail as drawn and the path meet at the cut, a step apart: what the robot moved between the last
+        pose of the one and the first keyframe of the other. They are joined there, so that the path goes on."""
         joins: list[list[tuple[float, float, float]]] = []
-        for piece, times in zip(self._strips.get(-1, []), self._transit_t):
+        for piece, times in zip(*self._drawn()):
             if not piece or not times:
                 continue
             before = self._floor_point_between(times[0] - CUT_WINDOW_S, times[0], times[0])
@@ -367,8 +561,11 @@ class LiveView:
         floor's path)."""
         best: tuple[float, tuple[float, float, float]] | None = None
         # A floor's optimized path, or the transitions' trail as drawn (what a floor's path took is no longer in it).
-        stamps = self._path_times.get(floor, []) if floor >= 0 else (self._transit_t if floor == -1 else [])
-        for piece, times in zip(self._strips.get(floor, []) if floor >= -1 else [], stamps):
+        if floor >= 0:
+            strips, stamps = self._strips.get(floor, []), self._path_times.get(floor, [])
+        else:
+            strips, stamps = self._drawn() if floor == -1 else ([], [])
+        for piece, times in zip(strips, stamps):
             for point, s in zip(piece, times):
                 if abs(s - t) <= JOIN_WINDOW_S and (best is None or abs(s - t) < best[0]):
                     best = (abs(s - t), point)
@@ -389,11 +586,13 @@ class LiveView:
             return
         if times is not None:
             self._path_times[floor] = times
+        self._paths_version += 1
         if spans:
             self._drop_transit(spans)
         if floor == self._last_floor:
             pieces.append([pieces[-1][-1]])  # the live tail, from the last keyframe
         self._strips[floor] = pieces
+        self._version += 1
         self._dirty = True
 
     def _drop_transit(self, spans: list[tuple[float, float]]) -> None:
@@ -420,6 +619,7 @@ class LiveView:
                 times.append(keep_t)
         self._strips[-1] = strips
         self._transit_t = times
+        self._version += 1
         self._dirty = True
 
     def floor_cloud(self, t: float, floor: int, points: Points, colours: NDArray[np.uint8] | None = None) -> None:
@@ -438,11 +638,42 @@ class LiveView:
             self._map_lo = lo if self._map_lo is None else np.minimum(self._map_lo, lo)
             self._map_hi = hi if self._map_hi is None else np.maximum(self._map_hi, hi)
         self._floor_clouds[floor] = p
+        self._columns[floor] = column_tops(p, PIN_CELL_M, PIN_SAMPLE)
         self._recolour_heights()
         self._log_floor_cloud(floor, p)
         self._log_height_layer()
         if floor in self._floor_colours:
             self._log_colour_layer()
+
+    def _column_top(self, x: float, y: float) -> float | None:
+        """The highest point mapped over (x, y), within PIN_RADIUS_M, on any floor; None where nothing is."""
+        r = int(np.ceil(PIN_RADIUS_M / PIN_CELL_M))
+        ix, iy = int(np.floor(x / PIN_CELL_M)), int(np.floor(y / PIN_CELL_M))
+        tops = [c[(i, j)] for c in self._columns.values()
+                for i in range(ix - r, ix + r + 1) for j in range(iy - r, iy + r + 1) if (i, j) in c]
+        return max(tops) if tops else None
+
+    def _topdown_box(self) -> tuple[NDArray[np.float32], NDArray[np.float32]] | None:
+        """The box of every floor the top view draws (its coordinates), stray points included: what it frames."""
+        if not self._topdown_boxes:
+            return None
+        los, his = zip(*self._topdown_boxes.values())
+        return np.min(los, axis=0), np.max(his, axis=0)
+
+    def _topdown_mark_m(self) -> float:
+        box = self._topdown_box()
+        return max(ROBOT_MARK_M, TOPDOWN_MARK_SHARE * float(np.max(box[1] - box[0]))) if box else ROBOT_MARK_M
+
+    def _log_topdown_frame(self) -> None:
+        """The top view's invisible frame: what it draws of the map and the robot mark's reach round it (see
+        ROBOT_MARK_M)."""
+        box = self._topdown_box()
+        if box is None:
+            return
+        m = self._topdown_mark_m()
+        corners = np.stack([box[0] - m, box[1] + m])
+        self.rr.log("topdown/frame", self.rr.Points2D(corners, colors=[(0, 0, 0, 0)], radii=self._radius(0.5)),
+                    static=True)
 
     def _recolour_heights(self) -> bool:
         """Whether the range of the map's heights moved enough to colour every floor again (and takes it)."""
@@ -463,6 +694,9 @@ class LiveView:
         step = max(1, len(p) // TOPDOWN_MAX_POINTS)
         q = p[::step, :2] * np.array([1.0, -1.0], dtype=np.float32)
         rr.log(f"topdown/floors/floor_{floor}", rr.Points2D(q, colors=[colour], radii=self._radius(1.0)), static=True)
+        if len(q):
+            self._topdown_boxes[floor] = (q.min(axis=0), q.max(axis=0))
+            self._log_topdown_frame()
 
     # The layers `height` and `colour` are one entity each, every floor in it: Rerun 0.22 hides an entity from the
     # layout (they start hidden) but not the floors under a parent, and a layout sent again would reset the camera.
@@ -487,6 +721,31 @@ class LiveView:
         p = np.concatenate(list(self._floor_clouds.values()))
         p = p[::max(1, len(p) // WORLD_MAX_POINTS)]
         self.rr.log("world/height", self.rr.Points3D(p, colors=height_colours(p[:, 2], lo, hi), radii=self._radius(1.0)),
+                    static=True)
+
+    def saved_map(self, t: float, map_dir: Path) -> None:
+        """The node saved its map in `map_dir`. If its floors were fused (`output.fuse_on_save`, or `strataslam fuse`
+        before), the fused building opens in a 3D tab of its own, each floor in its colour, and the fusion's warnings
+        go to the log; the live map stays in the other tab."""
+        building = fused_building(Path(map_dir))
+        if building is None:
+            self.event(t, f"map saved to {map_dir}")
+            return
+        points, colours, warnings = building
+        self._fused = (points, colours)
+        self._log_fused()
+        self._send_blueprint(camera=self._camera)
+        self.event(t, f"map saved to {map_dir}, its floors fused: tab \"Fused building\"")
+        for w in warnings:
+            self.event(t, f"fusion: {w}", "WARN")
+
+    def _log_fused(self) -> None:
+        if self._fused is None:
+            return
+        p, c = self._fused
+        step = max(1, len(p) // WORLD_MAX_POINTS)
+        self.rr.log("fused", self.rr.ViewCoordinates.RIGHT_HAND_Z_UP, static=True)
+        self.rr.log("fused/building", self.rr.Points3D(p[::step], colors=c[::step], radii=self._radius(1.0)),
                     static=True)
 
     def sensor_cloud(self, t: float, sensor: str, points: Points) -> None:

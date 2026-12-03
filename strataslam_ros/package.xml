@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <package format="3">
   <name>strataslam_ros</name>
-  <version>0.2.0</version>
+  <version>0.5.0</version>
   <description>ROS 2 node, launch files, example profiles and tools of strataslam.</description>
   <maintainer email="josemiguel.guerrero@urjc.es">José Miguel Guerrero</maintainer>
   <license>Apache-2.0</license>
@@ -21,6 +21,7 @@
   <depend>message_filters</depend>
   <depend>ament_index_cpp</depend>
   <depend>std_srvs</depend>
+  <depend>std_msgs</depend>
   <depend>rosbag2_cpp</depend>
   <depend>pybind11</depend>
   <exec_depend>launch_ros</exec_depend>

@@ -1,15 +1,16 @@
 # Install and build
 
-Ubuntu 24.04, C++17, CMake >= 3.22, Python 3.12. ROS 2 Jazzy for the node, the messages and the command
-line; the core library and the simulator also build without ROS.
+Ubuntu 24.04 with ROS 2 Jazzy, or Ubuntu 26.04 with ROS 2 Lyrical; C++17, CMake >= 3.22. ROS 2 for the node, the
+messages and the command line; the core library and the simulator also build without ROS (Ubuntu 24.04).
 
 The package lists live in one place, [scripts/install_deps.sh](../../scripts/install_deps.sh); CI runs both
 recipes below in clean containers (`scripts/check_install.sh` does the same locally with Docker).
 
-## Full system (ROS 2 Jazzy)
+## Full system (ROS 2 Jazzy or Lyrical)
 
 [Install ROS 2 Jazzy](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html) first (its apt
-repository provides `ros-jazzy-gtsam`). Then clone the repository **inside** the `src/` folder of a
+repository provides `ros-jazzy-gtsam`); with [Lyrical](https://docs.ros.org/en/lyrical/Installation/Ubuntu-Install-Debs.html),
+read `lyrical` for `jazzy` below (`install_deps.sh ros` takes the distribution from the sourced ROS 2, GTSAM 4.3 there). Then clone the repository **inside** the `src/` folder of a
 workspace and build it with colcon:
 
 ```bash
@@ -89,7 +90,9 @@ rosbag2_py); `imu-noise` on a CSV does not. `strataslam vocab train` needs the c
 - The tests of `strataslam_tools` skip what needs an optional dependency that is missing (Open3D for the three
   cloud-compatibility tests, Rerun for the live-view test, the core executables `strataslam_write_sample_clouds`
   and `strataslam_eval_tool`). `STRATASLAM_TEST_STRICT=1`, as in CI, makes each of those a failure instead.
-- What the CI jobs need beyond `install_deps.sh` (`.github/workflows/ci.yml`): `gcovr` for coverage,
+- The CI is four workflows, each with its badge in the README: `core.yml` (core, simulator and tools without ROS,
+  coverage, sanitizers), `ros-jazzy.yml` and `ros-lyrical.yml` (this guide in a ROS 2 container, through `ros.yml`)
+  and `lint.yml` (format, clang-tidy, ruff, mypy, licences, links). What its jobs need beyond `install_deps.sh`: `gcovr` for coverage,
   `clang-tidy` and `libomp-dev` for the C++ lint, Python 3.12 with `pip install -e "strataslam_tools[dev]"` for
   ruff, mypy and pytest. `ctest` takes about 20 minutes in series (the scenarios); `-j` with as many jobs as cores
   shortens it. `colcon test` does not fail the shell on test failures: `colcon test-result --verbose` does.

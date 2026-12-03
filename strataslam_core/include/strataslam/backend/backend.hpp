@@ -2,6 +2,8 @@
 
 #include <map>
 #include <memory>
+#include <optional>
+#include <utility>
 #include <vector>
 
 #include "strataslam/backend/floor_graph.hpp"
@@ -74,6 +76,21 @@ class Backend {
   /// relocalization puts them. The odometry between them is unchanged.
   void correct_session(SessionId session, const gtsam::Pose3& T_odom_session);
 
+  /// A floor reached again, with the odometry's height drifted since it was last on it: the
+  /// keyframes of `session` that join `floor` from now on are raised by `dz` in its frame (lowered
+  /// when negative), the odometry between them unchanged. Replaces an earlier shift of the pair.
+  void level_floor_session(FloorId floor, SessionId session, double dz);
+  /// The height in `floor`'s frame at which a keyframe of `session` at `T_odom_base` would join it,
+  /// before any level_floor_session shift; none while the floor has no graph.
+  std::optional<double> floor_height(FloorId floor, SessionId session,
+                                     const gtsam::Pose3& T_odom_base) const;
+
+  /// A new session's odometry starts after `blind_s` seconds in which it saw nothing (a tracking
+  /// loss), or 0 when it was restarted at a pose it followed (a ride the odometry did not see the
+  /// height of). A bridge into a session links across the blind time of the sessions in between:
+  /// sessions not declared count the whole time between the bridged keyframes (ADR-0085, 0086).
+  void start_session(SessionId session, double blind_s);
+
   /// Layer 2: floors must be equal and assigned.
   Result<void> verify_loop_allowed(KeyframeId a, KeyframeId b) const;
   /// Layer 3 + insertion. `T_from_to` is the measured relative pose between the base frames.
@@ -107,6 +124,17 @@ class Backend {
   std::vector<KeyframeId> order_;
   std::vector<AcceptedLoop> loops_;
   std::map<SessionId, gtsam::Pose3> session_correction_;  ///< see correct_session
+  /// The odometry pose of a keyframe of `session`, with the session's correction.
+  gtsam::Pose3 corrected(SessionId session, const gtsam::Pose3& T_odom_base) const;
+  std::map<SessionId, double> session_blind_s_;                  ///< see start_session
+  std::map<std::pair<FloorId, SessionId>, double> level_shift_;  ///< see level_floor_session
+  /// How far the odometry carried the base horizontally between keyframes `a` and `b`, in the
+  /// order they were added: the steps between consecutive keyframes of one session (a restart's
+  /// jump is a new frame, not motion).
+  double travel_between(KeyframeId a, KeyframeId b) const;
+  /// The blind time between a keyframe of `from` and one of `to` (later), when every session
+  /// started in between was declared.
+  std::optional<double> blind_between(SessionId from, SessionId to) const;
 };
 
 }  // namespace strataslam

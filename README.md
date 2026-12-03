@@ -3,12 +3,20 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/EasyNavigation/StrataSLAM/actions/workflows/ci.yml"><img src="https://github.com/EasyNavigation/StrataSLAM/actions/workflows/ci.yml/badge.svg?branch=main" alt="build &amp; test"></a>
-  <a href="https://github.com/EasyNavigation/StrataSLAM/actions/workflows/nightly.yml"><img src="https://github.com/EasyNavigation/StrataSLAM/actions/workflows/nightly.yml/badge.svg" alt="nightly benchmarks"></a>
-  <a href="https://codecov.io/gh/EasyNavigation/StrataSLAM"><img src="https://codecov.io/gh/EasyNavigation/StrataSLAM/branch/main/graph/badge.svg" alt="coverage"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License: Apache-2.0"></a>
-  <a href="docs/user/install.md"><img src="https://img.shields.io/badge/ROS%202-Jazzy-22314E.svg" alt="ROS 2 Jazzy"></a>
-  <img src="https://img.shields.io/badge/C%2B%2B-17-00599C.svg" alt="C++17">
+  <a href="https://github.com/EasyNavigation/StrataSLAM/actions/workflows/core.yml"><img src="https://img.shields.io/github/actions/workflow/status/EasyNavigation/StrataSLAM/core.yml?branch=main&label=core&logo=githubactions&logoColor=white" alt="core"></a>
+  <a href="https://github.com/EasyNavigation/StrataSLAM/actions/workflows/ros-jazzy.yml"><img src="https://img.shields.io/github/actions/workflow/status/EasyNavigation/StrataSLAM/ros-jazzy.yml?branch=main&label=ROS%202%20Jazzy&logo=ros&logoColor=white" alt="ROS 2 Jazzy"></a>
+  <a href="https://github.com/EasyNavigation/StrataSLAM/actions/workflows/ros-lyrical.yml"><img src="https://img.shields.io/github/actions/workflow/status/EasyNavigation/StrataSLAM/ros-lyrical.yml?branch=main&label=ROS%202%20Lyrical&logo=ros&logoColor=white" alt="ROS 2 Lyrical"></a>
+  <a href="https://github.com/EasyNavigation/StrataSLAM/actions/workflows/lint.yml"><img src="https://img.shields.io/github/actions/workflow/status/EasyNavigation/StrataSLAM/lint.yml?branch=main&label=lint&logo=githubactions&logoColor=white" alt="lint"></a>
+  <a href="https://github.com/EasyNavigation/StrataSLAM/actions/workflows/nightly.yml"><img src="https://img.shields.io/github/actions/workflow/status/EasyNavigation/StrataSLAM/nightly.yml?branch=main&label=nightly&logo=githubactions&logoColor=white" alt="nightly"></a>
+  <a href="https://codecov.io/gh/EasyNavigation/StrataSLAM"><img src="https://img.shields.io/codecov/c/github/EasyNavigation/StrataSLAM/main?label=coverage&logo=codecov&logoColor=white" alt="coverage"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/EasyNavigation/StrataSLAM/releases/latest"><img src="https://img.shields.io/github/v/release/EasyNavigation/StrataSLAM?label=release&color=2b7489" alt="latest release"></a>
+  <a href="docs/user/install.md"><img src="https://img.shields.io/badge/ROS%202-Jazzy%20%7C%20Lyrical-22314E?logo=ros&logoColor=white" alt="ROS 2 Jazzy | Lyrical"></a>
+  <img src="https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus&logoColor=white" alt="C++17">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
+  <a href="https://doi.org/10.5281/zenodo.24682464"><img src="https://img.shields.io/badge/DOI-10.5281%2Fzenodo.24682464-1682D4?logo=zenodo&logoColor=white" alt="DOI 10.5281/zenodo.24682464"></a>
 </p>
 
 # StrataSLAM
@@ -19,7 +27,7 @@ barometer and external odometry are optional; everything is configured with one 
 map, and an offline tool fuses the floors, even without any visual overlap, in a gravity-aligned
 4-degree-of-freedom group (SE(2)×ℝ).
 
-Status: **v0.2.0**. Licensed under Apache-2.0; third-party dependencies are in [THIRD_PARTY.md](THIRD_PARTY.md).
+Status: **v0.5.0**. Licensed under Apache-2.0; third-party dependencies are in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## Why
 
@@ -32,7 +40,8 @@ transition constraints, the barometer, structural anchors and a weak floor-heigh
 ## Quick start
 
 ```bash
-# ROS 2 Jazzy, Ubuntu 24.04. The first build downloads small_gicp (pinned commit): it needs network.
+# ROS 2 Jazzy (Ubuntu 24.04) or Lyrical (Ubuntu 26.04: lyrical for jazzy below). The first build downloads
+# small_gicp (pinned commit): it needs network.
 mkdir -p ~/strataslam_ws/src && cd ~/strataslam_ws/src
 git clone https://github.com/EasyNavigation/StrataSLAM.git && cd ..
 source /opt/ros/jazzy/setup.bash
@@ -56,7 +65,7 @@ maps a simulated two-storey building from a rosbag the simulator writes.
 
 Everything is configured by one YAML profile. Copy the template of your kind of robot and set its topics and frames
 ([profiles](docs/user/profiles.md)): `ground_camera`, `ground_lidar`, `ground_lidar_camera_imu`,
-`handheld_camera_imu` or `aerial_lidar_camera_imu`.
+`ground_lidar_camera_imu_baro` (every sensor, elevators), `handheld_camera_imu` or `aerial_lidar_camera_imu`.
 
 ```bash
 P=$(ros2 pkg prefix strataslam_ros)/share/strataslam_ros/profiles
@@ -88,7 +97,8 @@ another localizer owns `map -> odom` (AMCL), set `output.publish_tf: false` in t
 ([TF](docs/user/mapping.md#reference)).
 
 What the node publishes: `/strataslam/odometry`, `/strataslam/path`, `/strataslam/floor_state` (current floor and
-transitions) and `/strataslam/floor_cloud` (the current floor's cloud, for RViz); services `~/save_map`,
+transitions), `/strataslam/floor_cloud` (the current floor's cloud, for RViz) and `/strataslam/map_saved` (where
+the last map was saved); services `~/save_map`,
 `~/new_session` and `~/mark_floor_change`. `viewer:=true` needs `rerun-sdk`
 ([live view](docs/user/mapping.md)). Each run is saved under `~/strataslam_maps/<date>_<time>/`; afterwards:
 
@@ -148,4 +158,9 @@ real-data and performance figures, one row per measurement, taken from the same 
 
 ## Citing
 
-See [CITATION.cff](CITATION.cff).
+Archived on Zenodo: [10.5281/zenodo.24682464](https://doi.org/10.5281/zenodo.24682464) (every version; each release
+has its own DOI there too). The citation metadata are in [CITATION.cff](CITATION.cff).
+
+## Acknowledgements
+
+This work is part of the project AURORAS (PID2024-161761OB-C22), funded by MICIU/AEI/10.13039/501100011033.

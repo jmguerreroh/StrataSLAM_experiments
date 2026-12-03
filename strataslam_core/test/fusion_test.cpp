@@ -8,10 +8,12 @@
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <random>
 
 #include "strataslam/fusion/factors4.hpp"
 #include "strataslam/fusion/registration4.hpp"
+#include "strataslam/io/map_io.hpp"
 
 using namespace strataslam;
 using Eigen::Vector3d;
@@ -123,7 +125,9 @@ struct Synthetic {
   std::map<FloorId, Pose4> truth;
   Pose4 base_in_floor[3][2];  // keyframe base poses in each floor frame (kf index 0, 1)
 
-  explicit Synthetic(double yaw1 = 0.5, double yaw2 = -0.4) {
+  /// `kf_dz` raises keyframe k of floor f by kf_dz * (2k - f): the departure and arrival keyframes
+  /// of a transition then lie at different heights in their floor frames.
+  explicit Synthetic(double yaw1 = 0.5, double yaw2 = -0.4, double kf_dz = 0.0) {
     truth[0] = Pose4();
     truth[1] = Pose4(yaw1, Vector3d(1, 2, 3));
     truth[2] = truth[1] * Pose4(yaw2, Vector3d(0.5, -1, 3));
@@ -132,7 +136,7 @@ struct Synthetic {
       fd.metadata.id = f;
       fd.metadata.altitude_m = 3.0 * f;
       for (int k = 0; k < 2; ++k) {
-        base_in_floor[f][k] = Pose4(0.3 * k, Vector3d(2.0 * k, 0.5 * k, 1.2));
+        base_in_floor[f][k] = Pose4(0.3 * k, Vector3d(2.0 * k, 0.5 * k, 1.2 + kf_dz * (2 * k - f)));
         KeyframeRecord kr;
         kr.id = static_cast<KeyframeId>(10 * f + k);
         kr.t = base_in_floor[f][k].translation();
@@ -159,9 +163,8 @@ struct Synthetic {
     t.relative = std::array<double, 4>{rel.theta(), rel.translation().x(), rel.translation().y(),
                                        rel.translation().z()};
     t.continuous_tracking = true;
-    if (baro)
-      t.delta_z = truth.at(b).translation().z() - truth.at(a).translation().z() + 1.2 - 1.2 +
-                  (base_in_floor[a][1].translation().z() - base_in_floor[b][0].translation().z());
+    if (baro)  // the base at kf_after above the base at kf_before
+      t.delta_z = map_pose(b, 0).translation().z() - map_pose(a, 1).translation().z();
     t.covariance = Eigen::Matrix4d::Identity() * 1e-4;
     map.transitions.push_back(t);
   }
@@ -205,6 +208,18 @@ TEST(Fusion, ElevatorHeightComesFromTheBarometerFactor) {
   }
   EXPECT_TRUE(saw_baro);
   EXPECT_TRUE(saw_transition);
+  EXPECT_NEAR(r.value().floor_to_map.at(2).translation().z(), s.truth.at(2).translation().z(),
+              2e-3);
+}
+
+// The elevator's departure keyframe 1.6 m and its arrival keyframe 0.4 m above their floor frames:
+// the barometric height is applied between the keyframes, not between the frame origins.
+TEST(Fusion, BarometricHeightIsBetweenTheKeyframes) {
+  const Synthetic s(0.5, -0.4, 0.4);
+  FusionOptions opt;
+  const auto r = fuse(s.map, opt);
+  ASSERT_TRUE(r.ok());
+  for (const auto& c : r.value().constraints) EXPECT_TRUE(c.accepted) << c.kind << " " << c.label;
   EXPECT_NEAR(r.value().floor_to_map.at(2).translation().z(), s.truth.at(2).translation().z(),
               2e-3);
 }
@@ -318,6 +333,35 @@ TEST(Fusion, ReportAndOutputsAreWritten) {
   EXPECT_NE(text.find("sigma:"), std::string::npos);
 }
 
+// A map fused when it is saved (`output.fuse_on_save`, ADR-0087) gets what `strataslam fuse`
+// writes: `fused/` beside the map, the same transforms as fusing it in memory, and the map's files
+// untouched.
+TEST(Fusion, AMapFusedWhenSavedGetsTheFusedFolderBesideIt) {
+  const Synthetic s;
+  MapData m = s.map;
+  PointCloud pc;
+  pc.points = {Eigen::Vector3f(1, 2, 3), Eigen::Vector3f(0, 0, 1)};
+  for (auto& f : m.floors) f.floor_cloud = pc;
+  const std::string dir = ::testing::TempDir() + "/strataslam_fuse_on_save";
+  std::filesystem::remove_all(dir);
+  ASSERT_TRUE(write_map(dir, m).ok());
+  const auto before = std::filesystem::last_write_time(dir + "/manifest.yaml");
+  const auto r = fuse_and_write(dir, m);
+  ASSERT_TRUE(r.ok()) << r.error().message;
+  for (const char* f : {"floor_transforms.yaml", "fusion_report.yaml", "global_cloud.pcd"})
+    EXPECT_TRUE(std::filesystem::exists(dir + "/fused/" + f)) << f;
+  EXPECT_EQ(std::filesystem::last_write_time(dir + "/manifest.yaml"), before);
+  const auto in_memory = fuse(m, FusionOptions());
+  ASSERT_TRUE(in_memory.ok());
+  EXPECT_EQ(r.value().transforms_yaml(), in_memory.value().transforms_yaml());
+  // A map that cannot be fused says why and writes nothing.
+  MapData empty;
+  const std::string none = ::testing::TempDir() + "/strataslam_fuse_on_save_empty";
+  std::filesystem::remove_all(none);
+  EXPECT_FALSE(fuse_and_write(none, empty).ok());
+  EXPECT_FALSE(std::filesystem::exists(none + "/fused"));
+}
+
 TEST(Fusion, AnchorsLoadFromYaml) {
   const std::string path = ::testing::TempDir() + "/anchors.yaml";
   std::ofstream(path)
@@ -366,18 +410,21 @@ PointCloud asymmetric_building() {
 }
 
 /// Two floors joined by one ramp that the odometry measured as `dz` m high; floor 1 sees the same
-/// structure.
-MapData two_floors(double dz) {
+/// structure (`seen`: what of floor 0's it saw, all of it by default). `sigma`: the ramp's relative
+/// pose, one sigma of each component.
+MapData two_floors(double dz, const PointCloud& a = asymmetric_building(),
+                   const std::function<bool(const Eigen::Vector3f&)>& seen = {},
+                   double sigma = 0.01) {
   MapData map;
   const Pose4 rel(0.05, Vector3d(2.0, -1.0, dz));
-  const PointCloud a = asymmetric_building();
   PointCloud b;  // floor a's structure as seen from floor b's frame
   const Pose4 inv = rel.inverse();
   const double cs = std::cos(inv.theta()), sn = std::sin(inv.theta());
   for (const auto& p : a.points)
-    b.points.emplace_back(static_cast<float>(cs * p.x() - sn * p.y() + inv.translation().x()),
-                          static_cast<float>(sn * p.x() + cs * p.y() + inv.translation().y()),
-                          p.z());
+    if (!seen || seen(p))
+      b.points.emplace_back(static_cast<float>(cs * p.x() - sn * p.y() + inv.translation().x()),
+                            static_cast<float>(sn * p.x() + cs * p.y() + inv.translation().y()),
+                            p.z());
   for (int f = 0; f < 2; ++f) {
     FloorData fd;
     fd.metadata.id = f;
@@ -398,12 +445,49 @@ MapData two_floors(double dz) {
   t.relative = std::array<double, 4>{rel.theta(), rel.translation().x(), rel.translation().y(),
                                      rel.translation().z()};
   t.continuous_tracking = true;
-  t.covariance = Eigen::Matrix4d::Identity() * 1e-4;
+  t.covariance = Eigen::Matrix4d::Identity() * sigma * sigma;
   map.transitions.push_back(t);
   return map;
 }
 
 }  // namespace
+
+// Identical floors of a long corridor (ADR-0088): their structure fits slid by a column too, which
+// a ramp measured within centimetres rules out, so it stacks them; placed by a transition known to
+// metres, it is still ambiguous and not used.
+TEST(Fusion, TheTransitionsDecideAStackingTheStructureAloneLeavesAmbiguous) {
+  PointCloud corridor;
+  const auto wall = [&](double x0, double y0, double x1, double y1) {
+    const double len = std::hypot(x1 - x0, y1 - y0);
+    for (double s = 0; s <= len; s += 0.05)
+      for (double z = 0.5; z <= 2.5; z += 0.5)
+        corridor.points.emplace_back(static_cast<float>(x0 + (x1 - x0) * s / len),
+                                     static_cast<float>(y0 + (y1 - y0) * s / len),
+                                     static_cast<float>(z));
+  };
+  wall(0, 0, 60, 0);
+  wall(0, 6, 60, 6);
+  for (double x = 2; x < 60; x += 4) wall(x, 3, x + 0.5, 3);
+  const auto middle = [](const Eigen::Vector3f& p) { return p.x() >= 10 && p.x() <= 50; };
+  FusionOptions opt;
+  opt.floor_height_prior = std::nullopt;
+  const auto measured = fuse(two_floors(3.0, corridor, middle), opt);
+  ASSERT_TRUE(measured.ok());
+  bool stacked = false;
+  for (const auto& c : measured.value().constraints)
+    stacked = stacked || (c.kind == "cross_floor_match" &&
+                          c.label.find("rule out") != std::string::npos && c.accepted);
+  EXPECT_TRUE(stacked) << measured.value().report_yaml();
+  for (const auto& w : measured.value().warnings)
+    EXPECT_EQ(w.find("ambiguous"), std::string::npos) << w;
+  EXPECT_NEAR(measured.value().floor_to_map.at(1).translation().x(), 2.0, 0.3);
+  const auto loose = fuse(two_floors(3.0, corridor, middle, 5.0), opt);
+  ASSERT_TRUE(loose.ok());
+  bool said = false;
+  for (const auto& w : loose.value().warnings)
+    said = said || w.find("ambiguous") != std::string::npos;
+  EXPECT_TRUE(said);
+}
 
 TEST(Fusion, ADeclaredSameLevelBringsTheTwoFloorsToTheSameHeight) {
   const MapData map =

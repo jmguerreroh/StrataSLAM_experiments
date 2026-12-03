@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -89,6 +90,106 @@ def test_a_run_across_two_floors_is_recorded(tmp_path: Path) -> None:
     if hasattr(rr, "disconnect"):
         rr.disconnect()  # flushes the file before it is read
     assert out.stat().st_size > 0
+
+
+def test_the_robot_mark_points_where_it_faces_and_scales_as_one_shape(tmp_path: Path) -> None:
+    """The robot is one arrowhead, centred on it and pointing where it faces, all of it in the scene's units: in 3D
+    ROBOT_MARK_M long whatever the map, the head of a pin whose pole rises from the robot above the map; in the top
+    view a share of what the view draws. Without a direction yet it is an octagon; a direction lost keeps the last
+    one."""
+    require_module("rerun", "pip install rerun-sdk, the optional extra `viewer`")
+    view = live_view.LiveView(save=tmp_path / "run.rrd")
+    sent: list[tuple[str, Any]] = []
+    real = view.rr.log
+    view.rr.log = lambda path, *a, **kw: (sent.append((path, a[0])), real(path, *a, **kw))[1]  # type: ignore[method-assign]
+
+    def last(path: str) -> Any:
+        return next(a for p, a in reversed(sent) if p == path)
+
+    def mesh() -> np.ndarray:
+        return np.array(last("world/robot/mark").vertex_positions.as_arrow_array().to_pylist())
+
+    def outline_2d() -> np.ndarray:
+        return np.array(last("topdown/robot/mark").strips.as_arrow_array().to_pylist()[0])
+
+    view.pose(0.0, (1.0, 2.0, 0.5), 0)  # no orientation yet: no direction, the octagon round the robot
+    m = mesh()
+    assert len(m) == 8
+    np.testing.assert_allclose(np.hypot(m[:, 0] - 1.0, m[:, 1] - 2.0), 0.4 * live_view.ROBOT_MARK_M, atol=1e-6)
+    np.testing.assert_allclose(m[:, 2], 0.5 + live_view.POLE_ABOVE_M)  # flat, the head of the robot's pin
+    pole = np.array(last("world/robot/pole").strips.as_arrow_array().to_pylist()[0])
+    np.testing.assert_allclose(pole, [(1.0, 2.0, 0.5), (1.0, 2.0, 0.5 + live_view.POLE_ABOVE_M)])  # from the robot up
+    base = last("world/robot/base")  # a ball at its foot, in metres (positive radii: scene units)
+    np.testing.assert_allclose(base.positions.as_arrow_array().to_pylist(), [(1.0, 2.0, 0.5)])
+    assert base.radii.as_arrow_array().to_pylist() == pytest.approx([live_view.ROBOT_BASE_M])
+
+    view.pose(1.0, (1.0, 2.0, 0.5), 0, (0.0, 2.0))  # facing +y (any length)
+    m = mesh()
+    assert len(m) == 4
+    tip = m[np.argmax(m[:, 1])]
+    np.testing.assert_allclose(tip, (1.0, 2.0 + 0.55 * live_view.ROBOT_MARK_M, 0.5 + live_view.POLE_ABOVE_M), atol=1e-6)
+    np.testing.assert_allclose(np.ptp(m[:, 0]), 0.75 * live_view.ROBOT_MARK_M, atol=1e-6)  # its width across
+    assert last("world/robot/mark").triangle_indices is not None
+    o = np.array(last("world/robot/outline").strips.as_arrow_array().to_pylist()[0])
+    np.testing.assert_allclose(o[0], o[-1])  # the outline is closed
+    q = outline_2d()  # the top view draws y downwards
+    np.testing.assert_allclose(q[np.argmin(q[:, 1])], (1.0, -(2.0 + 0.55 * live_view.ROBOT_MARK_M)), atol=1e-6)
+    border = last("topdown/robot/border")  # the same outline, wider and dark, under the yellow one
+    np.testing.assert_allclose(np.array(border.strips.as_arrow_array().to_pylist()[0]), q)
+    assert border.colors.as_arrow_array().to_pylist() != last("topdown/robot/mark").colors.as_arrow_array().to_pylist()
+
+    view.pose(2.0, (1.0, 2.0, 0.5), 0)  # the direction lost: the last one stays
+    np.testing.assert_allclose(mesh()[np.argmax(mesh()[:, 1])][1], 2.0 + 0.55 * live_view.ROBOT_MARK_M, atol=1e-6)
+
+    # A building's map, 100 m across: in 3D the mark keeps its size in the scene; in the top view it is a share of what
+    # the view draws, and the view's invisible frame reaches as far as it does.
+    view.floor_cloud(3.0, 0, np.array([[0.0, 0.0, 0.0], [100.0, 40.0, 0.0]]))
+    view.pose(4.0, (1.0, 2.0, 0.5), 0, (1.0, 0.0))
+    m = mesh()
+    np.testing.assert_allclose(m[np.argmax(m[:, 0])][:2], (1.0 + 0.55 * live_view.ROBOT_MARK_M, 2.0), atol=1e-6)
+    reach = live_view.TOPDOWN_MARK_SHARE * 100.0
+    q = outline_2d()
+    np.testing.assert_allclose(np.ptp(q[:, 0]), reach, atol=1e-6)  # 0.55 + 0.45 of its length, tip to back
+    view.floor_cloud(5.0, 0, np.array([[0.0, 0.0, 0.0], [100.0, 40.0, 0.0]]))
+    corners = np.array(last("topdown/frame").positions.as_arrow_array().to_pylist())
+    np.testing.assert_allclose(corners.min(axis=0), (-reach, -40.0 - reach), atol=1e-3)
+    np.testing.assert_allclose(corners.max(axis=0), (100.0 + reach, reach), atol=1e-3)
+    assert not [p for p, _ in sent if p.endswith("/heading")]  # no arrow any more
+
+
+def test_the_pin_rises_just_above_the_cloud_over_the_robot(tmp_path: Path) -> None:
+    """The pin's head is POLE_ABOVE_M above the highest point mapped within PIN_RADIUS_M of the robot, on any floor:
+    a tower elsewhere on the map does not lift it, a floor above the robot does, and with nothing over it the head is
+    just above the robot. A stray point high up is left out."""
+    require_module("rerun", "pip install rerun-sdk, the optional extra `viewer`")
+    view = live_view.LiveView(save=tmp_path / "run.rrd")
+    sent: list[tuple[str, Any]] = []
+    real = view.rr.log
+    view.rr.log = lambda path, *a, **kw: (sent.append((path, a[0])), real(path, *a, **kw))[1]  # type: ignore[method-assign]
+
+    def head() -> float:
+        pole = next(a for p, a in reversed(sent) if p == "world/robot/pole")
+        return float(pole.strips.as_arrow_array().to_pylist()[0][1][2])
+
+    rng = np.random.default_rng(0)
+    gx, gy = np.meshgrid(np.arange(0.0, 40.0, 0.5), np.arange(0.0, 40.0, 0.5))
+    ceiling = np.c_[gx.ravel(), gy.ravel(), np.full(gx.size, 2.6)]
+    ground = np.vstack([ceiling, np.c_[rng.uniform(0, 40, (4000, 2)), rng.uniform(0.0, 2.6, 4000)]])  # 2.6 m high
+    tower = np.c_[rng.uniform(30, 32, (400, 2)), rng.uniform(0.0, 20.0, 400)]  # 20 m high, far from the robot
+    view.floor_cloud(1.0, 0, np.vstack([ground, tower]))
+    view.pose(2.0, (5.0, 5.0, 0.5), 0, (1.0, 0.0))
+    assert head() == pytest.approx(2.6 + live_view.POLE_ABOVE_M, abs=0.05)
+    above = np.c_[rng.uniform(0, 10, (2000, 2)), rng.uniform(3.9, 6.5, 2000)]  # a floor over the robot's corner
+    view.floor_cloud(3.0, 1, above)
+    view.pose(4.0, (5.0, 5.0, 0.5), 0, (1.0, 0.0))
+    assert head() == pytest.approx(6.5 + live_view.POLE_ABOVE_M, abs=0.05)
+    view.pose(5.0, (20.0, 20.0, 0.5), 0, (1.0, 0.0))  # out from under it
+    assert head() == pytest.approx(2.6 + live_view.POLE_ABOVE_M, abs=0.05)
+    view.pose(6.0, (60.0, 60.0, 0.5), 0, (1.0, 0.0))  # nothing mapped over it: just above the robot
+    assert head() == pytest.approx(0.5 + live_view.POLE_ABOVE_M)
+    # The columns' heights leave a stray point out.
+    cols = live_view.column_tops(np.vstack([ground, [[5.0, 5.0, 50.0]]]), 1.0, 10_000)
+    assert cols[(5, 5)] < 2.7
 
 
 def test_the_optimized_path_replaces_the_drifted_one_and_the_live_tail_continues_it(tmp_path: Path) -> None:
@@ -221,9 +322,10 @@ def test_where_floors_join_is_marked_and_labelled(tmp_path: Path) -> None:
     view.flush_paths()
 
 
-def test_a_trail_cut_by_a_floors_path_is_joined_to_it(tmp_path: Path) -> None:
-    """Stairs down on a recorded walk: the lower half joined floor 0, whose loop closures moved it 2 m; the upper half stays the
-    trail the odometry left. They are joined at the cut, so the path goes on and the step shows."""
+def test_a_trail_cut_by_a_floors_path_takes_its_correction(tmp_path: Path) -> None:
+    """Stairs down on a recorded walk: the lower half joined floor 0, whose loop closures moved it 2 m aside; the upper
+    half stays the trail the odometry left. The trail takes the 2 m at the cut, shared out along it, and is joined to
+    the path there by the step the robot took; its top, with no floor's path near, stays where it was drawn."""
     require_module("rerun", "pip install rerun-sdk, the optional extra `viewer`")
     view = live_view.LiveView(save=tmp_path / "run.rrd")
     view.pose(0.0, (0.0, 0.0, 3.0), 1)
@@ -233,8 +335,56 @@ def test_a_trail_cut_by_a_floors_path_is_joined_to_it(tmp_path: Path) -> None:
     # Floor 0's path took the lower half (t 6-11 s), placed 2 m aside by its loop closures.
     view.floor_path(0, [[(6.0, 2.0, 1.2), (8.0, 2.0, 0.6), (11.0, 2.0, 0.0)]], [(6.0, 11.0)], [[6.0, 8.0, 11.0]])
     assert view._transit_t[0][-1] == 5.0  # the trail ends where the floor's path begins (with its margin)
-    assert [(5.0, 0.0, 1.5), (6.0, 2.0, 1.2)] in view._cut_joins()
+    pieces, stamps = view._drawn()
+    assert stamps == view._transit_t
+    trail = np.asarray(pieces[0])
+    assert trail[0] == pytest.approx((1.0, 0.0, 2.7))  # the top: no floor's path near, the pose
+    assert trail[2] == pytest.approx((3.0, 1.0, 2.1))  # half way: half the correction
+    assert trail[-1] == pytest.approx((5.0, 2.0, 1.5))  # the cut: the whole correction
+    assert [tuple(trail[-1]), (6.0, 2.0, 1.2)] in view._cut_joins()  # and the step down to floor 0's path
     view.flush_paths()
+
+
+def test_a_trail_between_two_floors_paths_takes_their_corrections(tmp_path: Path) -> None:
+    """A ramp up whose odometry drifted 0.7 m up: floor 0, reached, put the robot back on its level (its place). The
+    trail leaves floor 1's path and reaches floor 0's, each end moved by what the floor's path corrected there; the
+    arrival marked is on floor 0's path, the departure where the trail now leaves floor 1."""
+    require_module("rerun", "pip install rerun-sdk, the optional extra `viewer`")
+    view = live_view.LiveView(save=tmp_path / "run.rrd")
+    view.pose(0.0, (0.0, 0.0, -3.0), 1)
+    view.pose(1.0, (1.0, 0.0, -3.0), 1)
+    for i in range(2, 12):
+        view.pose(float(i), (float(i), 0.0, -3.0 + 0.37 * (i - 1)), -1)  # the ramp up, 3.7 m for 3
+    view.pose(12.0, (12.0, 0.0, 0.7), 0)
+    view.pose(13.0, (13.0, 0.0, 0.7), 0)
+    view.transition(12.0, "ramp", 1, 0, 3.7)
+    view.floor_path(1, [[(0.0, 0.0, -3.1), (1.0, 0.0, -3.1)]], [(0.0, 1.0)], [[0.0, 1.0]])
+    view.floor_path(0, [[(12.0, 0.0, 0.0), (13.0, 0.0, 0.0)]], [(12.0, 13.0)], [[12.0, 13.0]])
+    pieces, _ = view._drawn()
+    trail = np.asarray(pieces[0])
+    assert trail[0] == pytest.approx((2.0, 0.0, -3.0 + 0.37 - 0.1))  # floor 1's path is 0.1 m under its poses
+    assert trail[-1] == pytest.approx((11.0, 0.0, 0.0))  # 0.7 m too high, brought down with floor 0
+    assert np.all(np.diff(trail[:, 2]) > 0.0)  # still a ramp up
+    arrivals, _, departures = view._transition_marks()
+    assert arrivals == [(12.0, 0.0, 0.0)]
+    assert departures[0] == pytest.approx(tuple(trail[0]))
+    view.flush_paths()
+
+
+def test_a_ride_the_odometry_did_not_see_is_not_taken_for_a_correction(tmp_path: Path) -> None:
+    """In the cabin the odometry stays 3 m up; floor 0's first keyframe, 3 m below, is where the poses then are too:
+    nothing was corrected, the trail stays in the cabin and the ride is the join. A keyframe with no pose drawn near
+    its stamp corrects nothing either."""
+    require_module("rerun", "pip install rerun-sdk, the optional extra `viewer`")
+    view = live_view.LiveView(save=tmp_path / "run.rrd")
+    view.pose(0.0, (6.0, 0.0, 3.0), 1)
+    for i in range(1, 4):
+        view.pose(float(i), (6.0, 0.0, 3.0), -1)
+    view.pose(4.0, (6.0, 0.0, 0.0), 0)
+    view.floor_path(0, [[(6.0, 0.0, 0.0)]], [(4.0, 4.0)], [[4.0]])
+    assert view._drawn()[0] == [[(6.0, 0.0, 3.0), (6.0, 0.0, 3.0), (6.0, 0.0, 3.0)]]
+    view.floor_path(1, [[(6.0, 0.0, 2.0)]], [(-5.0, -5.0)], [[-5.0]])
+    assert view._correction(-6.0, 0.0, 0.0) == pytest.approx((0.0, 0.0, 0.0))  # 5 s from every pose
 
 
 def test_a_large_floor_is_thinned_for_the_3d_views(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
@@ -266,3 +416,57 @@ def test_the_camera_colours_are_a_layer_of_the_same_view(tmp_path: Path) -> None
     view.floor_cloud(4.0, 1, rng.random((300, 3)), rng.integers(0, 255, (299, 3), dtype=np.uint8))  # mismatched
     # The colours are not taken; floor 1's old ones no longer fit its points, so the layer goes without it.
     assert len(view._floor_colours[1]) == 200 and sent == [1, 2, 2]
+
+
+def _fused_map(tmp_path: Path, fused: bool) -> Path:
+    """A saved map of two floors, each a two-point cloud in its own frame; `fused`: with what `strataslam fuse` writes
+    (floor 1 turned 90 degrees and 4 m up, and a warning in the report)."""
+    from strataslam_tools import mapio
+
+    m = tmp_path / "map"
+    (m / "manifest.yaml").parent.mkdir(parents=True)
+    (m / "manifest.yaml").write_text("format_version: 1\nfloors:\n  - {id: 0, dir: floor_000, keyframes: 1}\n"
+                                     "  - {id: 1, dir: floor_001, keyframes: 1}\n")
+    for f in ("floor_000", "floor_001"):
+        (m / f).mkdir()
+        mapio.write_pcd(m / f / "floor_cloud.pcd", np.array([[1.0, 0.0, 0.0], [2.0, 0.0, 0.5]]))
+    if fused:
+        (m / "fused").mkdir()
+        (m / "fused" / "floor_transforms.yaml").write_text(
+            "floors:\n  - {floor: 0, theta: 0, t: [0, 0, 0]}\n  - {floor: 1, theta: 1.5707963267948966, t: [0, 0, 4]}\n")
+        (m / "fused" / "fusion_report.yaml").write_text(
+            'converged: true\nwarnings:\n  - "constraint rejected as an outlier: transition elevator 0->1"\n')
+    return m
+
+
+def test_the_fused_building_is_every_floor_placed_by_the_fusion_in_its_colour(tmp_path: Path) -> None:
+    """What `strataslam fuse` wrote of a saved map: the floor clouds placed by its transforms, each in its floor's colour,
+    and its warnings; nothing for a map that was not fused."""
+    assert live_view.fused_building(_fused_map(tmp_path / "a", fused=False)) is None
+    building = live_view.fused_building(_fused_map(tmp_path / "b", fused=True))
+    assert building is not None
+    points, colours, warnings = building
+    np.testing.assert_allclose(points, [[1, 0, 0], [2, 0, 0.5], [0, 1, 4], [0, 2, 4.5]], atol=1e-6)
+    assert [tuple(c) for c in colours] == [live_view.floor_colour(0)] * 2 + [live_view.floor_colour(1)] * 2
+    assert warnings == ["constraint rejected as an outlier: transition elevator 0->1"]
+
+
+def test_a_saved_map_shows_its_fused_building_in_a_tab_of_its_own(tmp_path: Path) -> None:
+    """When the node saves a fused map, the building opens in a 3D tab of its own (the layout is sent again with it)
+    and the fusion's warnings go to the log; a map that was not fused only says where it is."""
+    require_module("rerun", "pip install rerun-sdk, the optional extra `viewer`")
+    view = live_view.LiveView(save=tmp_path / "run.rrd")
+    sent: list[bool] = []
+    view._send_blueprint = lambda camera: sent.append(view._fused is not None)  # type: ignore[method-assign]
+    events: list[tuple[str, str]] = []
+    view.event = lambda t, text, level="INFO": events.append((text, level))  # type: ignore[method-assign]
+    plain = _fused_map(tmp_path / "a", fused=False)
+    view.saved_map(5.0, plain)
+    assert sent == [] and view._fused is None and events == [(f"map saved to {plain}", "INFO")]
+    fused = _fused_map(tmp_path / "b", fused=True)
+    view.saved_map(6.0, fused)
+    assert sent == [True] and view._fused is not None and len(view._fused[0]) == 4
+    assert ("fusion: constraint rejected as an outlier: transition elevator 0->1", "WARN") in events
+    assert any("Fused building" in text for text, _ in events)
+    # The real layout takes the tab (Rerun builds it without complaint).
+    live_view.LiveView._send_blueprint(view, camera=False)

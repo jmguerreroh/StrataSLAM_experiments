@@ -10,6 +10,7 @@ frames.
 | `ground_camera.yaml` | ground robot | RGB-D camera (RealSense D435i topics), the wheel odometry as its motion prior (TF `odom -> base_link`); no LiDAR, no IMU |
 | `ground_lidar.yaml` | ground robot | 3D LiDAR only |
 | `ground_lidar_camera_imu.yaml` | ground robot | 3D LiDAR (odometry), RGB-D camera (loop closures, colours), IMU (gravity only); camera and LiDAR loop closures |
+| `ground_lidar_camera_imu_baro.yaml` | ground robot | every sensor, for a building with elevators (a Summit XL): 3D LiDAR (odometry), RGB-D camera (loop closures, colours), IMU (gravity and the elevator rides), barometer (the height of rides and floors), wheel odometry (the LiDAR's motion prior); the floors fused when the map is saved |
 | `ground_scan_camera_imu.yaml` | ground robot | 2D laser scanner (odometry), RGB-D camera (loop closures verified by the scans, colours), IMU (gravity only); one flat map |
 | `handheld_camera_imu.yaml` | hand-held | RealSense D435i (RGB-D camera + its IMU) |
 | `aerial_lidar_camera_imu.yaml` | drone | RealSense D435i (RGB-D camera + its IMU) and a 3D LiDAR |
@@ -27,7 +28,7 @@ sensors:
   external_odometry: {enabled: false, topic: /odom}   # or frame: odom (TF odom -> base_frame)
 fusion:     {odometry_from: auto, loop_closure_from: auto, colorize_cloud: true, colorize_views: 8, colorize_image_scale: 1.0, vocabulary: ""}
 multifloor: {mode: floors, floor_height_prior: 3.0, split_on_tracking_loss: true, tracking_loss_timeout: 2.0, min_vertical_change: 1.5}
-output:     {map_dir: "~/strataslam_maps/{date}_{time}", voxel_size: 0.05, keyframe_translation: 0.25, keyframe_rotation_deg: 10.0, publish_tf: true}
+output:     {map_dir: "~/strataslam_maps/{date}_{time}", voxel_size: 0.05, keyframe_translation: 0.25, keyframe_rotation_deg: 10.0, publish_tf: true, fuse_on_save: false}
 runtime:    {seed: 42, threads: 0}
 ```
 
@@ -75,7 +76,10 @@ Rules (validated before anything starts, all errors reported at once as `config 
   the driver are wrong (ADR-0044). It bounds the camera tracking's roll and pitch by gravity. `imu.floor_changes:
   false` keeps it to that (no elevator detection by vertical acceleration). On a ground robot that rides elevators,
   `true` measures the rides: a cabin carries the robot standing still, so the IMU measures a ride only while the base
-  does not travel, and its vibration while driving is ignored (ADR-0070).
+  does not travel, and its vibration while driving is ignored (ADR-0070). On a ground robot, the
+  centripetal acceleration of a turn sustained for 3 s, from the odometry's rate and speed, is taken out of its
+  gravity: a car round a spiral ramp feels 2 m/s² sideways for as long as the spiral lasts, which would lean the
+  vertical 12 degrees (ADR-0089).
 - `imu.accel_bias` is the accelerometer's offset: `[x, y, z]` (m/s², in the IMU's own frame) subtracted from every
   sample, `auto` (the default) or `false`. An uncalibrated MEMS accelerometer (an OAK-D Lite's BMI270: 0.3 m/s²)
   gives a gravity tilted by 1-2 deg, and since the IMU bounds the LiDAR's roll and pitch, every metre walked then

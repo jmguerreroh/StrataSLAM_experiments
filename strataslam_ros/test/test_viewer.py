@@ -15,14 +15,16 @@ import numpy as np
 import pytest
 import rclpy
 import strataslam_ros.viewer as viewer_mod
-from geometry_msgs.msg import Transform
+from geometry_msgs.msg import Quaternion, Transform
 from nav_msgs.msg import Odometry
 from rcl_interfaces.msg import Log
 from sensor_msgs.msg import Image
+from std_msgs.msg import String
 from strataslam_ros.viewer import (
     Viewer,
     depth_array,
     floor_of_frame,
+    heading_of,
     image_array,
     matrix,
 )
@@ -34,13 +36,16 @@ class FakeView:
     def __init__(self) -> None:
         self.events: list[tuple[str, str]] = []
         self.poses: list[tuple[float, tuple[float, float, float], int]] = []
+        self.headings: list[tuple[float, float] | None] = []
         self.baros: list[tuple[float, float]] = []
         self.frames: list[tuple] = []
         self.clouds: dict[int, np.ndarray] = {}
         self.transitions: list[tuple] = []
+        self.saved: list[tuple] = []
 
-    def pose(self, t, xyz, floor) -> None:
+    def pose(self, t, xyz, floor, heading=None) -> None:
         self.poses.append((t, xyz, floor))
+        self.headings.append(heading)
 
     def event(self, t, text, level="INFO") -> None:
         self.events.append((text, level))
@@ -62,6 +67,9 @@ class FakeView:
 
     def baro(self, t, z) -> None:
         self.baros.append((t, z))
+
+    def saved_map(self, t, map_dir) -> None:
+        self.saved.append((t, map_dir))
 
 
 @pytest.fixture
@@ -137,6 +145,22 @@ def test_the_floors_keep_their_anchors_and_the_robot_takes_the_correction(viewer
     v.on_odometry(m)
     expected = (5.0 * math.cos(yaw) - 1.9, 5.0 * math.sin(yaw) + 4.2, 0.0)
     np.testing.assert_allclose(v.view.poses[-1][1], expected, atol=1e-6)
+    # Facing along the odometry's x: in the map, turned by the same correction.
+    np.testing.assert_allclose(v.view.headings[-1], (math.cos(yaw), math.sin(yaw)), atol=1e-6)
+
+
+def test_the_heading_is_the_bodys_x_axis_in_the_horizontal() -> None:
+    def quat(yaw: float = 0.0, pitch: float = 0.0) -> Quaternion:
+        cy, sy, cp, sp = math.cos(yaw / 2), math.sin(yaw / 2), math.cos(pitch / 2), math.sin(pitch / 2)
+        return Quaternion(x=-sy * sp, y=cy * sp, z=sy * cp, w=cy * cp)  # yaw about z, then pitch about y
+
+    eye = np.eye(3)
+    np.testing.assert_allclose(heading_of(quat(math.pi / 2), eye), (0.0, 1.0), atol=1e-9)
+    np.testing.assert_allclose(heading_of(quat(pitch=math.radians(40)), eye), (1.0, 0.0), atol=1e-9)  # nose down
+    turned = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])  # the map 90 deg from the odometry
+    np.testing.assert_allclose(heading_of(quat(), turned), (0.0, 1.0), atol=1e-9)
+    assert heading_of(quat(pitch=math.radians(85)), eye) is None  # facing the floor: no direction
+    assert heading_of(Quaternion(x=0.0, y=0.0, z=0.0, w=0.0), eye) is None  # no orientation
 
 
 def test_without_map_the_first_transform_of_each_floor_is_its_anchor(viewer) -> None:
@@ -243,6 +267,12 @@ def test_images_are_read_with_their_row_padding() -> None:
     depth = Image(width=2, height=1, encoding="32FC1", step=8)
     depth.data = np.array([1.5, 0.0], dtype=np.float32).tobytes()
     np.testing.assert_array_equal(depth_array(depth), [[1.5, 0.0]])
+    # The node's view: millimetres in 16 bits (with row padding), 0 where there is no depth.
+    depth = Image(width=2, height=2, encoding="16UC1", step=6)
+    depth.data = (np.array([1500, 0], dtype="<u2").tobytes() + b"\x00\x00"
+                  + np.array([2000, 65535], dtype="<u2").tobytes() + b"\x00\x00")
+    np.testing.assert_allclose(depth_array(depth), [[1.5, 0.0], [2.0, 65.535]])
+    assert depth_array(Image(width=1, height=1, encoding="mono16", step=2, data=b"\x00\x00")) is None
 
 
 def test_camera_frames_and_the_barometer_reach_the_view(viewer) -> None:
@@ -399,6 +429,15 @@ def test_without_a_slam_closing_the_window_just_ends(life) -> None:  # type: ign
 
 
 def test_the_launch_waits_for_the_viewer_and_ends_with_it() -> None:
+    launch = _launch_module()
+    assert launch.VIEWER_ONLY == viewer_mod.VIEWER_ONLY
+    assert launch.ends_on_slam_exit(viewer_running=False)  # no window: the launch ends with the SLAM, as before
+    assert not launch.ends_on_slam_exit(viewer_running=True)  # the window stays, to look at the result
+    assert launch.ends_on_viewer_exit(0)  # closed after the SLAM, or "stop the SLAM": everything ends
+    assert not launch.ends_on_viewer_exit(viewer_mod.VIEWER_ONLY)  # only the viewer was closed: the SLAM goes on
+
+
+def _launch_module():
     import importlib.util
 
     from ament_index_python.packages import get_package_share_directory
@@ -408,8 +447,50 @@ def test_the_launch_waits_for_the_viewer_and_ends_with_it() -> None:
     assert spec and spec.loader
     launch = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(launch)
-    assert launch.VIEWER_ONLY == viewer_mod.VIEWER_ONLY
-    assert launch.ends_on_slam_exit(viewer_running=False)  # no window: the launch ends with the SLAM, as before
-    assert not launch.ends_on_slam_exit(viewer_running=True)  # the window stays, to look at the result
-    assert launch.ends_on_viewer_exit(0)  # closed after the SLAM, or "stop the SLAM": everything ends
-    assert not launch.ends_on_viewer_exit(viewer_mod.VIEWER_ONLY)  # only the viewer was closed: the SLAM goes on
+    return launch
+
+
+def test_a_launch_already_ending_is_not_shut_down_twice() -> None:
+    """A parent launch that includes this one and emits Shutdown ends the container and the viewer: their exit
+    handlers must not emit a second Shutdown (launch_ros would shut its ROS adapter down twice and `ros2 launch`
+    would exit with 1). Before that, they end the launch as the exit rules say."""
+    from launch import LaunchContext
+    from launch.actions import EmitEvent, LogInfo
+    from launch.events import Shutdown
+
+    launch = _launch_module()
+    context = LaunchContext()
+    viewer_exited = types.SimpleNamespace(returncode=0)
+
+    def emits_shutdown(actions) -> bool:
+        return any(isinstance(a, EmitEvent) and isinstance(a.event, Shutdown) for a in actions or [])
+
+    # Running: the SLAM's exit ends the launch without a viewer and waits for an open one; closing the viewer ends it.
+    assert emits_shutdown(launch.container_exit_handler({"value": False})(None, context))
+    waits = launch.container_exit_handler({"value": True})(None, context)
+    assert not emits_shutdown(waits) and isinstance(waits[0], LogInfo)
+    viewer_running = {"value": True}
+    assert emits_shutdown(launch.viewer_exit_handler(viewer_running)(viewer_exited, context))
+    assert not viewer_running["value"]
+    only_viewer = types.SimpleNamespace(returncode=viewer_mod.VIEWER_ONLY)
+    assert not emits_shutdown(launch.viewer_exit_handler({"value": True})(only_viewer, context))
+
+    # Already ending: nothing, and the viewer is still known as closed.
+    context._set_is_shutdown(True)
+    assert launch.container_exit_handler({"value": False})(None, context) is None
+    viewer_running = {"value": True}
+    killed = types.SimpleNamespace(returncode=-signal.SIGINT)  # ended by the parent's shutdown, not by its user
+    assert launch.viewer_exit_handler(viewer_running)(killed, context) is None
+    assert not viewer_running["value"]
+
+
+def test_where_the_node_saved_the_map_is_passed_to_the_view(viewer) -> None:
+    """strataslam/map_saved: the view shows the saved map's fused building from there (at the data time, or 0 before
+    any data)."""
+    v = viewer
+    v.on_map_saved(String(data="/tmp/maps/run"))
+    v.on_floor_state(state(0))
+    v.on_odometry(odometry(7, 0.0))
+    v.on_map_saved(String(data="/tmp/maps/run2"))
+    assert v.view.saved == [(0.0, Path("/tmp/maps/run")), (7.0, Path("/tmp/maps/run2"))]
+

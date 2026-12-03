@@ -41,6 +41,7 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import PointCloud2
 from sensor_msgs_py import point_cloud2
+from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from strataslam_tools.live_view import LOST, LiveView
 from tf2_msgs.msg import TFMessage
@@ -68,6 +69,19 @@ def matrix(transform) -> np.ndarray:
     return m
 
 
+def heading_of(q, R_map_odom: np.ndarray) -> tuple[float, float] | None:
+    """Where a body with orientation `q` (geometry_msgs/Quaternion, odometry frame) faces in the map: its x axis in
+    the horizontal (x, y). None for no orientation (all zero) or a body facing nearly straight up or down."""
+    v = np.array([q.x, q.y, q.z, q.w], dtype=float)
+    n = np.linalg.norm(v)
+    if n < 1e-9:
+        return None
+    x, y, z, w = v / n
+    f = R_map_odom @ np.array([1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)])
+    h = float(np.hypot(f[0], f[1]))
+    return (float(f[0]) / h, float(f[1]) / h) if h > 0.2 else None
+
+
 def image_array(img) -> np.ndarray | None:
     """H x W x 3 (rgb8) or H x W (mono8) array of a sensor_msgs/Image; None if empty or another encoding."""
     channels = {"rgb8": 3, "mono8": 1}.get(img.encoding)
@@ -79,11 +93,16 @@ def image_array(img) -> np.ndarray | None:
 
 
 def depth_array(img) -> np.ndarray | None:
-    """H x W metres of a 32FC1 sensor_msgs/Image; None if empty or another encoding."""
-    if img.encoding != "32FC1" or img.width == 0 or img.height == 0:
+    """H x W metres of a 16UC1 (millimetres, the node's camera view) or 32FC1 (metres) sensor_msgs/Image; None if
+    empty or another encoding."""
+    size = {"16UC1": 2, "32FC1": 4}.get(img.encoding)
+    if size is None or img.width == 0 or img.height == 0:
         return None
     rows = np.frombuffer(bytes(img.data), dtype=np.uint8).reshape(img.height, img.step)
-    return rows[:, :img.width * 4].copy().view(np.float32)
+    a = rows[:, :img.width * size].copy()
+    if size == 2:
+        return a.view("<u2").astype(np.float32) / 1000.0
+    return a.view(np.float32)
 
 
 TRANSITION_ENDED = re.compile(r"floor transition ended: (\S+) (\d+)->(\d+) dz=(-?[0-9.]+)")
@@ -132,8 +151,13 @@ class Viewer(Node):
         self.create_subscription(TFMessage, "/tf", self.on_tf, reliable)
         rosout = QoSProfile(depth=1000, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(Log, "/rosout", self.on_log, rosout)
+        # Where the node saved the map: its fused building, when it was fused, is shown from there.
+        self.create_subscription(String, "strataslam/map_saved", self.on_map_saved, latched)
         # The last stretch of path is sent even when poses stop arriving (end of a bag, robot stopped).
         self.create_timer(0.5, self.view.flush_paths)
+
+    def on_map_saved(self, m: String) -> None:
+        self.view.saved_map(self.t if self.t is not None else 0.0, Path(m.data))
 
     def discard_map(self, executor: SingleThreadedExecutor, timeout_s: float = 5.0) -> bool:
         """Asks the SLAM node not to save its map when it stops (~/discard_map); whether it agreed."""
@@ -201,7 +225,7 @@ class Viewer(Node):
         x, y, z = (T[:3, :3] @ np.array([q.x, q.y, q.z]) + T[:3, 3]).tolist()
         # -1: a transition; LOST: lost tracking or a session whose floor is not known yet (pending).
         floor = self.floor if self.floor >= 0 else (LOST if self.state in ("lost", "pending") else -1)
-        self.view.pose(t, (x, y, z), floor)
+        self.view.pose(t, (x, y, z), floor, heading_of(m.pose.pose.orientation, T[:3, :3]))
         self.z = z
         if self.transit_z0 is not None and not self.direction_told and abs(z - self.transit_z0) >= DIRECTION_M:
             dz = z - self.transit_z0
@@ -418,11 +442,11 @@ def main(args: list[str] | None = None) -> None:
                     node.get_logger().info("stopping the SLAM: it saves its map")
                 elif answer == DISCARD:
                     if node.discard_map(executor):
-                        node.get_logger().warn("stopping the SLAM without saving its map")
+                        node.get_logger().warning("stopping the SLAM without saving its map")
                     else:  # an old node, or no answer: stopping saves, which loses nothing
                         node.get_logger().error("the SLAM did not accept discarding its map: it saves it as it stops")
                 else:  # no Tk (python3-tk is not installed): the viewer closes, as before
-                    node.get_logger().warn("no dialog (python3-tk is missing): the viewer is closed, the SLAM goes on")
+                    node.get_logger().warning("no dialog (python3-tk is missing): the viewer is closed, the SLAM goes on")
                     code = VIEWER_ONLY
                 break
             if exited(window):
