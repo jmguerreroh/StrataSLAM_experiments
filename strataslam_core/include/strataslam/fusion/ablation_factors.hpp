@@ -10,6 +10,7 @@
 #include <cmath>
 #include <vector>
 
+#include "strataslam/common/gtsam_compat.hpp"
 #include "strataslam/geometry/pose4.hpp"
 
 namespace strataslam::ablation {
@@ -19,9 +20,8 @@ class Height3Factor : public gtsam::NoiseModelFactor2<gtsam::Pose3, gtsam::Pose3
  public:
   Height3Factor(gtsam::Key a, gtsam::Key b, double dz, const gtsam::SharedNoiseModel& m)
       : gtsam::NoiseModelFactor2<gtsam::Pose3, gtsam::Pose3>(m, a, b), dz_(dz) {}
-  gtsam::Vector evaluateError(const gtsam::Pose3& Xa, const gtsam::Pose3& Xb,
-                              boost::optional<gtsam::Matrix&> Ha = boost::none,
-                              boost::optional<gtsam::Matrix&> Hb = boost::none) const override {
+  gtsam::Vector evaluateError(const gtsam::Pose3& Xa, const gtsam::Pose3& Xb, MaybeJacobian Ha = {},
+                              MaybeJacobian Hb = {}) const override {
     if (Ha) {
       *Ha = gtsam::Matrix::Zero(1, 6);
       Ha->block<1, 3>(0, 3) = -Xa.rotation().matrix().row(2);
@@ -35,8 +35,7 @@ class Height3Factor : public gtsam::NoiseModelFactor2<gtsam::Pose3, gtsam::Pose3
 
  public:
   gtsam::NonlinearFactor::shared_ptr clone() const override {
-    return boost::static_pointer_cast<gtsam::NonlinearFactor>(
-        gtsam::NonlinearFactor::shared_ptr(new Height3Factor(*this)));
+    return gtsam::NonlinearFactor::shared_ptr(new Height3Factor(*this));
   }
 
  private:
@@ -49,8 +48,7 @@ class EulerBetween : public gtsam::NoiseModelFactor2<gtsam::Vector4, gtsam::Vect
   EulerBetween(gtsam::Key a, gtsam::Key b, const Pose4& z, const gtsam::SharedNoiseModel& m)
       : gtsam::NoiseModelFactor2<gtsam::Vector4, gtsam::Vector4>(m, a, b), z_(z) {}
   gtsam::Vector evaluateError(const gtsam::Vector4& va, const gtsam::Vector4& vb,
-                              boost::optional<gtsam::Matrix&> Ha = boost::none,
-                              boost::optional<gtsam::Matrix&> Hb = boost::none) const override {
+                              MaybeJacobian Ha = {}, MaybeJacobian Hb = {}) const override {
     const double c = std::cos(va(3)), s = std::sin(va(3));
     const Eigen::Vector2d d(vb(0) - va(0), vb(1) - va(1));
     const Eigen::Vector2d rel(c * d.x() + s * d.y(), -s * d.x() + c * d.y());  // R(-yaw_a) d
@@ -85,8 +83,7 @@ class EulerBetween : public gtsam::NoiseModelFactor2<gtsam::Vector4, gtsam::Vect
 
  public:
   gtsam::NonlinearFactor::shared_ptr clone() const override {
-    return boost::static_pointer_cast<gtsam::NonlinearFactor>(
-        gtsam::NonlinearFactor::shared_ptr(new EulerBetween(*this)));
+    return gtsam::NonlinearFactor::shared_ptr(new EulerBetween(*this));
   }
 
  private:
@@ -98,8 +95,7 @@ class EulerHeight : public gtsam::NoiseModelFactor2<gtsam::Vector4, gtsam::Vecto
   EulerHeight(gtsam::Key a, gtsam::Key b, double dz, const gtsam::SharedNoiseModel& m)
       : gtsam::NoiseModelFactor2<gtsam::Vector4, gtsam::Vector4>(m, a, b), dz_(dz) {}
   gtsam::Vector evaluateError(const gtsam::Vector4& va, const gtsam::Vector4& vb,
-                              boost::optional<gtsam::Matrix&> Ha = boost::none,
-                              boost::optional<gtsam::Matrix&> Hb = boost::none) const override {
+                              MaybeJacobian Ha = {}, MaybeJacobian Hb = {}) const override {
     if (Ha) {
       *Ha = gtsam::Matrix::Zero(1, 4);
       (*Ha)(0, 2) = -1;
@@ -113,8 +109,7 @@ class EulerHeight : public gtsam::NoiseModelFactor2<gtsam::Vector4, gtsam::Vecto
 
  public:
   gtsam::NonlinearFactor::shared_ptr clone() const override {
-    return boost::static_pointer_cast<gtsam::NonlinearFactor>(
-        gtsam::NonlinearFactor::shared_ptr(new EulerHeight(*this)));
+    return gtsam::NonlinearFactor::shared_ptr(new EulerHeight(*this));
   }
 
  private:
@@ -137,9 +132,8 @@ class Anchor3Factor : public gtsam::NoiseModelFactor2<gtsam::Pose3, gtsam::Pose3
         pa_(std::move(pts_a)),
         pb_(std::move(pts_b)),
         use_z_(use_z) {}
-  gtsam::Vector evaluateError(const gtsam::Pose3& Xa, const gtsam::Pose3& Xb,
-                              boost::optional<gtsam::Matrix&> Ha = boost::none,
-                              boost::optional<gtsam::Matrix&> Hb = boost::none) const override {
+  gtsam::Vector evaluateError(const gtsam::Pose3& Xa, const gtsam::Pose3& Xb, MaybeJacobian Ha = {},
+                              MaybeJacobian Hb = {}) const override {
     const Eigen::Index d = use_z_ ? 3 : 2;
     const auto n = static_cast<Eigen::Index>(pa_.size());
     gtsam::Vector e(d * n);
@@ -156,8 +150,7 @@ class Anchor3Factor : public gtsam::NoiseModelFactor2<gtsam::Pose3, gtsam::Pose3
     return e;
   }
   gtsam::NonlinearFactor::shared_ptr clone() const override {
-    return boost::static_pointer_cast<gtsam::NonlinearFactor>(
-        gtsam::NonlinearFactor::shared_ptr(new Anchor3Factor(*this)));
+    return gtsam::NonlinearFactor::shared_ptr(new Anchor3Factor(*this));
   }
 
  private:
@@ -179,8 +172,7 @@ class EulerAnchorFactor : public gtsam::NoiseModelFactor2<gtsam::Vector4, gtsam:
         pb_(std::move(pts_b)),
         use_z_(use_z) {}
   gtsam::Vector evaluateError(const gtsam::Vector4& va, const gtsam::Vector4& vb,
-                              boost::optional<gtsam::Matrix&> Ha = boost::none,
-                              boost::optional<gtsam::Matrix&> Hb = boost::none) const override {
+                              MaybeJacobian Ha = {}, MaybeJacobian Hb = {}) const override {
     const Eigen::Index d = use_z_ ? 3 : 2;
     const auto n = static_cast<Eigen::Index>(pa_.size());
     gtsam::Vector e(d * n);
@@ -197,8 +189,7 @@ class EulerAnchorFactor : public gtsam::NoiseModelFactor2<gtsam::Vector4, gtsam:
     return e;
   }
   gtsam::NonlinearFactor::shared_ptr clone() const override {
-    return boost::static_pointer_cast<gtsam::NonlinearFactor>(
-        gtsam::NonlinearFactor::shared_ptr(new EulerAnchorFactor(*this)));
+    return gtsam::NonlinearFactor::shared_ptr(new EulerAnchorFactor(*this));
   }
 
  private:
