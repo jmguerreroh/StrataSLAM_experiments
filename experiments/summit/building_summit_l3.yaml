@@ -1,0 +1,23 @@
+# The building of the Summit elevator campaign (GRABACION_SUMMIT_ASCENSOR.md): two identical floors, P1 (rooms
+# L31xx) and P2 (rooms L32xx), joined by the elevator, and the ramp of prueba_00/03. Units: metres.
+building: summit_l3
+measured_on: 2026-11-28
+measured_by: [operator]
+
+# P1 -> P2 measured on the stairs: 22 risers of 178.0 mm (two flights of 11 with a landing).
+levels:
+  - {id: 1, height: 0.0,  method: reference, notes: "P1, rooms L31xx"}
+  - {id: 2, height: 3.92, method: stairs,    notes: "P2, rooms L32xx, identical to P1"}
+  - {id: 3, height: 7.84, method: assumed,   notes: "P3, rooms L33xx (E4 only): two storeys of P1 -> P2, not measured"}
+  # The outdoor mezzanine the ramps (R1, R2, prueba_00/03) go through, between P1 and P2. Not measured: about 1.0-1.5 m
+  # below P2 by the barometer (R2), the wheels x IMU pitch (prueba_03) and StrataSLAM, not half way (11 risers).
+  # Without a height it is no reference: the scores use P1 and P2 only.
+  - {id: 4, height: null, method: unmeasured, notes: "outdoor mezzanine between the ramps"}
+
+# One mark per floor: the tape cross 1.5 m in front of the elevator door, the robot facing the door. Each single press
+# of the joystick's event button (button 3) is a stop on the mark of the floor the barometer says. `above`: marks on
+# one vertical; the horizontal distance between their estimates is how well the floors were laid on each other.
+marks:
+  - {id: P1-E, level: 1, xyz: null, notes: "in front of the elevator, P1"}
+  - {id: P2-E, level: 2, xyz: null, above: P1-E, notes: "in front of the elevator, P2, on the vertical of P1-E"}
+  - {id: P3-E, level: 3, xyz: null, above: P2-E, notes: "in front of the elevator, P3, on the vertical of P2-E (E4)"}

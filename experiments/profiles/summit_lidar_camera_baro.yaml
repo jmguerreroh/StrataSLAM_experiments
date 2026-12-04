@@ -1,0 +1,71 @@
+# Robotnik Summit XL with a 3D LiDAR, its IMU and a front ZED 2 with its barometer (summit_20261130_101934, the
+# elevator/ramp campaign of 2026-11-30). Same as summit_lidar_camera.yaml plus the ZED 2's barometer.
+# The LiDAR tracks; the camera adds loop closures (verified by the LiDAR) and the colours of the map. The IMU bounds
+# the LiDAR's roll and pitch (ADR-0058; by the size of its tilt until its heading is learned, ADR-0070) and measures
+# the elevator rides: a cabin carries the robot standing still (ADR-0070). The TF has imu_link = base_link while the
+# IMU reads x and y backwards: the node learns that from the robot's motion. The floors are not a
+# multiple of a known height: no height prior (a plateau is a level, ADR-0028).
+#
+#   ros2 launch strataslam_ros strataslam.launch.py profile:=summit_lidar_camera.yaml bag:=/path/to/bag
+strataslam:
+  version: 1
+
+robot:
+  platform: ground  # handheld | ground | aerial
+  base_frame: base_link
+  odom_frame: odom
+  map_frame: map
+
+sensors:
+  camera:
+    enabled: true
+    # ZED 2 (zed_wrapper) at 672x376: the left colour image (bgra8), the depth registered to it (32FC1, m) and the
+    # left camera_info (the depth one is the same).
+    rgb_topic: /zed2/zed_node/left/image_rect_color
+    depth_topic: /zed2/zed_node/depth/depth_registered
+    info_topic: /zed2/zed_node/left/camera_info
+    depth_min: 0.3  # m
+    depth_max: 8.0  # m: the stereo depth's error grows with the square of the range
+    features: orb
+    max_features: 1000
+  lidar:
+    enabled: true
+    topic: /front_laser/points  # sensor_msgs/PointCloud2
+    type: 3d                    # 3d | 2d (a planar scanner, sensor_msgs/LaserScan: ground robots)
+    min_range: 0.8              # m: the robot's own body
+    max_range: 60.0             # m
+    deskew: auto                # auto | true | false (auto: when the points carry their time)
+  imu:
+    enabled: true
+    topic: /imu/data            # sensor_msgs/Imu; its mounting comes from the TF or is learned from the motion
+    floor_changes: true         # elevator rides, measured while the base stands still (ADR-0070)
+    # accel_bias: [0.0, 0.0, 0.0]  # m/s^2, IMU frame: the accelerometer's offset (a LiDAR measures it: ADR-0072)
+  barometer:
+    enabled: true
+    topic: /zed2/zed_node/atm_press  # sensor_msgs/FluidPressure, ~9 Hz; no base station
+  external_odometry:
+    enabled: true
+    # The wheels (the robot publishes no odom TF: the topic). With a LiDAR it is used with prior: true
+    # (ADR-0071): it predicts each scan, carries the pose through a loss (an elevator cabin) and vetoes the
+    # slide of a degraded registration.
+    topic: /robotnik_base_control/odom  # nav_msgs/Odometry
+    prior: true  # auto (the camera tracking's prior only) | true | false
+
+fusion:
+  odometry_from: lidar     # the camera does not track: its loops and colours only
+  loop_closure_from: both  # camera loops and LiDAR loops
+  colorize_cloud: true
+  colorize_image_scale: 0.5  # the keyframes' images kept at half size for the colours at save
+  vocabulary: default        # camera loop closures: the vocabulary shipped
+
+multifloor:
+  mode: floors              # floors: a map per level | single: one map, heights kept | planar: one flat map
+  floor_height_prior: null  # the spacing of the floors is not known: no height prior between them
+
+output:
+  voxel_size: 0.1
+  # map_dir: ~/strataslam_maps/{date}_{time}
+  fuse_on_save: true
+
+runtime:
+  threads: 1  # offline processing of a bag: the same result run after run (ADR-0029)

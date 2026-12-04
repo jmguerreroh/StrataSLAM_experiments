@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Data of the real-collapse figure: one bag (prueba_03) mapped with `multifloor.mode: floors` and with `single`.
+"""Data of the real-collapse figure: one bag mapped with `multifloor.mode: floors` and with `single`.
 
-    export_real_collapse.py <floors map dir> <single map dir> <out dir>
+    export_real_collapse.py <floors map dir> <single map dir> <out prefix> [x0,x1,y0,y1,z0,z1]
 
-Writes <out>/real_cloud.npz (each map's points in the box CROP of the first floor's frame, where the two identical
-floors are stacked, VOXEL voxels: x, y, z, level, per map) and
-<out>/real_keyframes.csv (time, height, level, map; for `single` also the height of its odometry chained alone).
+Writes <out prefix>_cloud.npz (each map's points in the box CROP of the first floor's frame, where the two identical
+floors are stacked, VOXEL voxels: x, y, z, level, per map; the default box is that of prueba_03) and
+<out prefix>_keyframes.csv (time, height, level, map; for `single` also the height of its odometry chained alone).
 The level of a keyframe is the floor the `floors` run assigned it at that time; a point takes its keyframe's level.
 """
 import csv
@@ -50,9 +50,10 @@ def floors_of(mapdir):
         yield d, int(m["floor_id"]), P
 
 
-def main(floors_dir, single_dir, out):
+def main(floors_dir, single_dir, out, crop=None):
+    crop = CROP if crop is None else tuple(zip(*[iter(map(float, crop.split(",")))] * 2))
     out = Path(out)
-    out.mkdir(parents=True, exist_ok=True)
+    out.parent.mkdir(parents=True, exist_ok=True)
     level_at = []
     for d, fid, _ in floors_of(floors_dir):
         level_at += [(int(r["stamp_ns"]), fid) for r in csv.DictReader((d / "keyframes.csv").read_text().splitlines())]
@@ -87,7 +88,7 @@ def main(floors_dir, single_dir, out):
                 kfs.append(((s - t0) * 1e-9, Tw[2, 3], level(s), name, (P @ odom[i])[2, 3] if odom else ""))
                 c = read_pcd(d / "clouds" / f"{i}.pcd")
                 w = c @ Tw[:3, :3].T + Tw[:3, 3]
-                w = w[np.all([(w[:, k] > CROP[k][0]) & (w[:, k] < CROP[k][1]) for k in range(3)], axis=0)]
+                w = w[np.all([(w[:, k] > crop[k][0]) & (w[:, k] < crop[k][1]) for k in range(3)], axis=0)]
                 pts.append(np.c_[w, np.full(len(w), level(s)), np.full(len(w), name == "single")])
     pts = np.vstack(pts)
     sec = {}
@@ -96,8 +97,8 @@ def main(floors_dir, single_dir, out):
         key = np.c_[np.floor(q[:, :3] / VOXEL), q[:, 3]].astype(np.int64)
         _, idx = np.unique(key, axis=0, return_index=True)
         sec["single" if m else "floors"] = q[idx][:, :4].astype(np.float16)
-    np.savez_compressed(out / "real_cloud.npz", **sec)
-    with open(out / "real_keyframes.csv", "w", newline="") as f:
+    np.savez_compressed(out.with_name(out.name + "_cloud.npz"), t0=np.float64(t0 * 1e-9), **sec)  # t0: time 0, bag clock
+    with open(out.with_name(out.name + "_keyframes.csv"), "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["time_s", "height_m", "level", "map", "odometry_height_m"])
         for k in kfs:
@@ -106,4 +107,4 @@ def main(floors_dir, single_dir, out):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:4])
+    main(*sys.argv[1:5])
