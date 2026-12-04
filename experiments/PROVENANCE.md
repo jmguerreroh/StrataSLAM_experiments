@@ -8,6 +8,11 @@ profile, and `export_real_collapse.py` taking the box as an argument), which ran
 committed, with the same behaviour (its later edits are lint fixes; two maps of the ablation scored again give the same
 numbers to the last digit).
 
+Later commits change no data and no result. `e5efaad` writes the fusion ablation's factors against StrataSLAM's GTSAM
+compatibility names, so that they build on ROS 2 Lyrical (GTSAM 4.3) as well; on Jazzy they compile to the same code.
+StrataSLAM 0.5.1 (`49758f5`), merged after it, only fixes 0.5.0's clang-tidy findings in the floor stacking search
+(the same maps). The paper's sensor ablation calls `E3b` and `E4b` E3 and E4.
+
 Machine: Intel Core i9-13900H (20 threads), 64 GB, Ubuntu 24.04.5, kernel 6.8, ROS 2 Jazzy (rosbag2 0.26.11),
 GTSAM 4.2.0, GCC 13.3, Python 3.12 (NumPy 1.26.4, SciPy 1.11.4). Every run offline (rosbag or simulator), one
 thread, fixed seeds, one `ROS_DOMAIN_ID` per run; at most six runs at a time, at `nice 19`; the benchmarks alone.
