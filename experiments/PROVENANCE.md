@@ -1,6 +1,6 @@
 # Provenance of `data/`
 
-Every file of `data/` was produced on 2026-12-03/04 by the code of commit `c244d71` of this repository (the parent of
+Every file of `data/` but `public_gt.csv` was produced on 2026-12-03/04 by the code of commit `c244d71` of this repository (the parent of
 the commit that added this file), which is StrataSLAM 0.5.0 (`5399cf1`) merged in `058217d` with this fork's
 evaluation code. The C++ was built once at `058217d` (`colcon build --symlink-install --cmake-args
 -DCMAKE_BUILD_TYPE=Release`); `c244d71` adds only Python under `experiments/` (`sensor_ablation.py`, `summit/`, a
@@ -8,7 +8,7 @@ profile, and `export_real_collapse.py` taking the box as an argument), which ran
 committed, with the same behaviour (its later edits are lint fixes; two maps of the ablation scored again give the same
 numbers to the last digit).
 
-Later commits change no data and no result. `e5efaad` writes the fusion ablation's factors against StrataSLAM's GTSAM
+Later commits change none of those files and no result; the one that adds `public_gt.csv` says below how it was made. `e5efaad` writes the fusion ablation's factors against StrataSLAM's GTSAM
 compatibility names, so that they build on ROS 2 Lyrical (GTSAM 4.3) as well; on Jazzy they compile to the same code.
 StrataSLAM 0.5.1 (`49758f5`), merged after it, only fixes 0.5.0's clang-tidy findings in the floor stacking search
 (the same maps). The paper's sensor ablation calls `E3b` and `E4b` E3 and E4.
@@ -27,6 +27,7 @@ thread, fixed seeds, one `ROS_DOMAIN_ID` per run; at most six runs at a time, at
 | `scenarios/` | `scripts/make_results.sh <colcon build> <datasets> <out> 6` with `STRATASLAM_RESULTS_STEPS=1,2,3,4`, then `... 1` with `5,6,7` (TUM, KITTI, benchmarks); `kitti.json` and `tum.jsonl` are StrataSLAM's own evaluation, `single_level.csv` the same trajectories through evo |
 | `baselines/elevator_vigs_table9_*.csv` | the other methods from Table 9 of arXiv 2609.23491; StrataSLAM's columns from `evigs_results.csv` |
 | `baselines/real_collapse.csv`, `elevator_collapse.csv`, `single_level.csv` | StrataSLAM's rows from the runs above (the elevator bag mapped as `prueba_00`); the other systems' rows from the authors' earlier runs, named with their versions |
+| `public_gt.csv` | produced on 2026-12-04, after the files above, by the build at `e5efaad` (`058217d` with the Lyrical fix, the same code on Jazzy): Odyssey's four car park sequences converted with `public_gt/odyssey_to_rosbag.py` and mapped with `profiles/odyssey_car.yaml`, then `strataslam fuse <map>`; VBR's `diag_train0` converted with `public_gt/vbr_to_rosbag.sh` and mapped with `profiles/vbr_diag.yaml`; `ros2 launch strataslam_ros strataslam.launch.py profile:=<profile> bag:=<converted>/bag`, then `public_gt/score_public_gt.py data/public_gt.csv <name>:<map>:<converted> ...` |
 
 SHA-256 (`sha256sum` from `experiments/`):
 
@@ -41,6 +42,7 @@ SHA-256 (`sha256sum` from `experiments/`):
 | `data/evigs_results_no_accel_bias.csv` | `ac563186f3ad7fb43699287ecc3041a7fa216951415b92a7d76174b75138dafd` |
 | `data/evigs_transitions.csv` | `618c2badb25b794e46d7dfdb33639e44dd0383a410e7f5935380caac39361c1b` |
 | `data/height_gate.csv` | `c417ee03230afabedf7dcbbd39aaa98f67d96e16ae984bf1673ef3977b0ee515` |
+| `data/public_gt.csv` | `fd10b9da2b55c0e6f4f752c31a64938f9345390f7e30ca2544faf730831d4222` |
 | `data/real_prueba00_cloud.npz` | `296697ebc2a7804ebaac7d43172d86560f89215b804ebb916d813dadc3adb20b` |
 | `data/real_prueba00_keyframes.csv` | `72cc6399c282810304f60d0f5f83f9f671fe3135ccdd980db1378eb602f84957` |
 | `data/real_prueba03_cloud.npz` | `d0778d93fcc7baefe965dcd8e7c7666640e6e2eb6d4837cd5bc68731be55c28f` |

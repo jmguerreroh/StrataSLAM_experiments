@@ -1,0 +1,49 @@
+# Odyssey (University of Göttingen, CC BY 4.0): a car with an Ouster OS1-128 on the roof (10 Hz) and an iNAT M300
+# IMU (250 Hz), converted with public_gt/odyssey_to_rosbag.py. The IMU is in the LiDAR's frame (checked against the
+# reference: gyro vs reference rotation rate, correlation 0.98-1.00 per axis); the base is the LiDAR. No wheel
+# odometry, no camera, no barometer. ParkingGarage: a spiral ramp up to the top deck ~14 m above and back down.
+#
+#   ros2 launch strataslam_ros strataslam.launch.py profile:=odyssey_car.yaml bag:=<converted>/bag
+#   strataslam fuse <map>   # the profile does not fuse on save
+#   public_gt/score_public_gt.py <out.csv> <name>:<map>:<converted> ...
+strataslam:
+  version: 1
+
+robot:
+  platform: ground  # a car: wheels on the ground, no elevators
+  base_frame: base_link
+  odom_frame: odom
+  map_frame: map
+
+sensors:
+  camera:
+    enabled: false
+  lidar:
+    enabled: true
+    topic: /ouster/points
+    type: 3d
+    min_range: 3.0    # m: the car's own roof and body around the sensor
+    max_range: 100.0  # m
+    deskew: auto      # the points carry their time (t, s from the scan's stamp); at 10 m/s a scan spans 1 m
+  imu:
+    enabled: true
+    topic: /imu/data
+    floor_changes: false  # no elevators: the levels come from the driven ramps
+  barometer:
+    enabled: false
+  external_odometry:
+    enabled: false
+
+fusion:
+  colorize_cloud: false
+
+multifloor:
+  mode: floors
+  floor_height_prior: null
+
+output:
+  voxel_size: 0.1
+  map_dir: ~/strataslam_maps/odyssey_{date}_{time}
+
+runtime:
+  threads: 1  # offline processing of a bag: the same result run after run (ADR-0029)

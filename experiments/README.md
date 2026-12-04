@@ -24,8 +24,8 @@ negative control S04 with `BackendConfig::debug_disable_floor_gating` (ADR-0079 
 removal, resolve it keeping this side: those files and branches stay.
 Per-recording numbers removed from StrataSLAM's ADRs are in [ADR_RESULTS.md](ADR_RESULTS.md).
 
-Elevator-VIGS (CC BY-NC 4.0) and KITTI (CC BY-NC-SA 3.0) are not redistributed here: only the tools that download
-and convert them, and the numbers obtained on them.
+Elevator-VIGS (CC BY-NC 4.0), KITTI (CC BY-NC-SA 3.0), Odyssey (CC BY 4.0) and VBR (CC BY-SA 4.0) are not
+redistributed here: only the tools that download or convert them, and the numbers obtained on them.
 
 ## Contents
 
@@ -35,11 +35,13 @@ and convert them, and the numbers obtained on them.
 | `elevator_vigs_batch.py` | StrataSLAM on every Elevator-VIGS sequence, offline and one thread, scored with the dataset authors' protocol. |
 | `sensor_ablation.py` | The Summit XL recordings (E1, E2, E3b, E4b, RR) mapped with subsets of their sensors (L, LW, LWI, LWB, LWIB, LWIBC) and scored against the building's marks and levels. |
 | `export_real_collapse.py` | From two maps of one bag (`multifloor.mode: floors` and `single`): the cloud where identical floors stack (a box, by default that of `prueba_03`), and keyframe heights. |
+| `public_gt/` | `odyssey_to_rosbag.py` and `vbr_to_rosbag.sh` (with `vbr_tf_bag.py`, `mcap_zstd.yaml`) convert Odyssey and VBR sequences to rosbag2 MCAP with the reference as TUM; `score_public_gt.py` scores fused maps against it (4-DoF ATE, height error). |
 | `make_figures.py` | The figures, from `data/`, into `figures/` (not versioned). |
 | `summit/` | `score_sequence.py` (scores a map of a Summit XL recording against the marks the operator pressed and the levels of the barometer) and `building_summit_l3.yaml` (the building's levels and marks). |
 | `elevator_vigs/` | `download_elevator_vigs.sh` (resumable download, SHA-256 checked) and `elevator_vigs_to_rosbag.py` (zips to rosbag2 MCAP). |
-| `profiles/` | `summit_lidar.yaml` (Summit XL: 3D LiDAR, IMU, wheel odometry), `summit_lidar_camera_baro.yaml` (the same plus the ZED 2's camera and barometer) and `elevator_vigs_lidar_imu.yaml` (hand-held, LiDAR + IMU). |
+| `profiles/` | `summit_lidar.yaml` (Summit XL: 3D LiDAR, IMU, wheel odometry), `summit_lidar_camera_baro.yaml` (the same plus the ZED 2's camera and barometer), `elevator_vigs_lidar_imu.yaml` (hand-held, LiDAR + IMU), `odyssey_car.yaml` (Odyssey's car, LiDAR + IMU) and `vbr_diag.yaml` (VBR's hand-held rig, LiDAR + IMU). |
 | `data/height_gate.csv` | Output of `height_gate.py`. |
+| `data/public_gt.csv` | Output of `score_public_gt.py` on Odyssey (ParkingGarage1-3, UndergroundCarPark1) and VBR (`diag_train0`). |
 | `data/evigs_results.csv`, `data/evigs_transitions.csv` | Output of `elevator_vigs_batch.py` (per sequence; per floor change). |
 | `data/baselines/elevator_vigs_table9_{real,sim}.csv` | The per-sequence values of the other methods, from Table 9 of the Elevator-VIGS paper (arXiv 2609.23491). |
 | `data/real_prueba03_cloud.npz`, `data/real_prueba03_keyframes.csv` | Output of `export_real_collapse.py` on the bag `prueba_03`. |
@@ -63,6 +65,7 @@ Everything runs offline (rosbag or simulator), one thread, with fixed seeds. Bui
 | Elevator-VIGS | `experiments/elevator_vigs/download_elevator_vigs.sh <dataset dir>`, then `elevator_vigs_to_rosbag.py <dataset dir> <ros2 dir>` (ROS 2 sourced), then `experiments/elevator_vigs_batch.py <ros2 dir> experiments/profiles/elevator_vigs_lidar_imu.yaml <out> --jobs 8` (about 25 min) |
 | Real collapse (bags `prueba_00`, `prueba_03`) | Map each bag twice with `experiments/profiles/summit_lidar.yaml`, once as it is (`multifloor.mode: floors`) and once with `multifloor.mode: single`, each with its own `output.map_dir`: `ros2 launch strataslam_ros strataslam.launch.py profile:=<profile> bag:=<bag>` (one `ROS_DOMAIN_ID` per run). Then `experiments/export_real_collapse.py <floors map> <single map> experiments/data/real_prueba03` and, for `prueba_00`, the same with `experiments/data/real_prueba00 -12,70,-40,8,-2,3.2` (its box) |
 | Sensor ablation (Summit XL) | `experiments/sensor_ablation.py <summit bag dir> <out> --jobs 3` (30 runs, about an hour at 3 jobs). The recordings are the authors' own and not public |
+| Public data with ground truth (Odyssey, VBR) | Download the sequences from their sites; `experiments/public_gt/odyssey_to_rosbag.py <extracted sequence> <out>` (ROS 2 sourced) or `experiments/public_gt/vbr_to_rosbag.sh <vbr sequence dir> <out>` (needs `rosbags-convert`); map with `experiments/profiles/odyssey_car.yaml` (then `strataslam fuse <map>`) or `vbr_diag.yaml`; then `experiments/public_gt/score_public_gt.py <out.csv> <name>:<map>:<out> ...` |
 | Figures | `experiments/make_figures.py [--evigs <elevator_vigs_batch out>]`. `fig_gate.pdf` (S03 against S04) also needs `strataslam_dump_scenario S03 experiments/data/dump_S03` and the same for S04 |
 
 Notes on the runs:

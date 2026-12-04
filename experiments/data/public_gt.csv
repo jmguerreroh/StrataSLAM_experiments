@@ -1,0 +1,6 @@
+sequence,length_m,span_m,ate_m,ate_max_m,height_rmse_m,height_max_m,floors,keyframes
+ParkingGarage1,598.0,14.35,0.922,2.294,0.895,2.28,3,1598
+ParkingGarage2,614.3,14.02,0.466,1.241,0.423,1.226,3,1617
+ParkingGarage3,610.4,13.63,0.553,0.949,0.507,0.936,3,1676
+UndergroundCarPark1,307.7,1.7,0.66,1.316,0.656,1.315,1,909
+diag_train0,1036.7,17.44,0.935,2.255,0.875,2.208,4,3457

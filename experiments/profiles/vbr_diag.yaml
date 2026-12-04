@@ -1,0 +1,54 @@
+# VBR SLAM benchmark (Sapienza, Brizi et al. 2024), DIAG sequences: a hand-held rig walked through the DIAG building
+# (diag_train0: 1000 s, 1 km at 1.2 m/s, down to about -8 m and -15.5 m and back). Ouster 128-beam LiDAR (10 Hz,
+# 2048 columns) and its internal IMU (100 Hz), converted with public_gt/vbr_to_rosbag.sh, which also writes the rig's
+# /tf_static (os_sensor -> os_imu from vbr_calib.yaml, translation only, ~1.5 cm). The base is the LiDAR.
+#
+#   ros2 launch strataslam_ros strataslam.launch.py profile:=vbr_diag.yaml bag:=<converted>/bag
+#   public_gt/score_public_gt.py <out.csv> <name>:<map>:<converted>
+strataslam:
+  version: 1
+
+robot:
+  platform: handheld
+  base_frame: os_sensor
+  odom_frame: odom
+  map_frame: map
+
+sensors:
+  camera:
+    enabled: false
+  lidar:
+    enabled: true
+    topic: /ouster/points
+    type: 3d
+    min_range: 0.8    # m: the person carrying the rig
+    max_range: 50.0   # m
+    deskew: auto      # the points carry their time (t, uint32 ns from the scan's stamp)
+  imu:
+    enabled: true
+    topic: /ouster/imu
+    floor_changes: true
+    noise:            # vbr_calib.yaml (os_imu)
+      accel_noise_density: 1.21e-2
+      gyro_noise_density: 4.49e-4
+      accel_random_walk: 1.58e-4
+      gyro_random_walk: 1.01e-5
+  barometer:
+    enabled: false
+  external_odometry:
+    enabled: false
+
+fusion:
+  colorize_cloud: false
+
+multifloor:
+  mode: floors
+  floor_height_prior: null
+
+output:
+  voxel_size: 0.1
+  map_dir: ~/strataslam_maps/vbr_{date}_{time}
+  fuse_on_save: true
+
+runtime:
+  threads: 1  # offline processing of a bag: the same result run after run (ADR-0029)
