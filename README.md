@@ -1,166 +1,59 @@
-<p align="center">
-  <img src="docs/media/logo.png" alt="StrataSLAM logo" width="200">
-</p>
+# StrataSLAM experiments
 
-<p align="center">
-  <a href="https://github.com/EasyNavigation/StrataSLAM/actions/workflows/core.yml"><img src="https://img.shields.io/github/actions/workflow/status/EasyNavigation/StrataSLAM/core.yml?branch=main&label=core&logo=githubactions&logoColor=white" alt="core"></a>
-  <a href="https://github.com/EasyNavigation/StrataSLAM/actions/workflows/ros-jazzy.yml"><img src="https://img.shields.io/github/actions/workflow/status/EasyNavigation/StrataSLAM/ros-jazzy.yml?branch=main&label=ROS%202%20Jazzy&logo=ros&logoColor=white" alt="ROS 2 Jazzy"></a>
-  <a href="https://github.com/EasyNavigation/StrataSLAM/actions/workflows/ros-lyrical.yml"><img src="https://img.shields.io/github/actions/workflow/status/EasyNavigation/StrataSLAM/ros-lyrical.yml?branch=main&label=ROS%202%20Lyrical&logo=ros&logoColor=white" alt="ROS 2 Lyrical"></a>
-  <a href="https://github.com/EasyNavigation/StrataSLAM/actions/workflows/lint.yml"><img src="https://img.shields.io/github/actions/workflow/status/EasyNavigation/StrataSLAM/lint.yml?branch=main&label=lint&logo=githubactions&logoColor=white" alt="lint"></a>
-  <a href="https://github.com/EasyNavigation/StrataSLAM/actions/workflows/nightly.yml"><img src="https://img.shields.io/github/actions/workflow/status/EasyNavigation/StrataSLAM/nightly.yml?branch=main&label=nightly&logo=githubactions&logoColor=white" alt="nightly"></a>
-  <a href="https://codecov.io/gh/EasyNavigation/StrataSLAM"><img src="https://img.shields.io/codecov/c/github/EasyNavigation/StrataSLAM/main?label=coverage&logo=codecov&logoColor=white" alt="coverage"></a>
-</p>
+The data and scripts behind the evaluation of [StrataSLAM](https://github.com/EasyNavigation/StrataSLAM): every table
+and figure of its paper comes from the files in [`experiments/`](experiments/README.md), and
+[`experiments/PROVENANCE.md`](experiments/PROVENANCE.md) records the commit, versions, machine and commands that
+produced each of them, with the SHA-256 of every data file.
 
-<p align="center">
-  <a href="https://github.com/EasyNavigation/StrataSLAM/releases/latest"><img src="https://img.shields.io/github/v/release/EasyNavigation/StrataSLAM?label=release&color=2b7489" alt="latest release"></a>
-  <a href="docs/user/install.md"><img src="https://img.shields.io/badge/ROS%202-Jazzy%20%7C%20Lyrical-22314E?logo=ros&logoColor=white" alt="ROS 2 Jazzy | Lyrical"></a>
-  <img src="https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus&logoColor=white" alt="C++17">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
-  <a href="https://doi.org/10.5281/zenodo.24682464"><img src="https://img.shields.io/badge/DOI-10.5281%2Fzenodo.24682464-1682D4?logo=zenodo&logoColor=white" alt="DOI 10.5281/zenodo.24682464"></a>
-</p>
-
-# StrataSLAM
-
-Open multi-floor 3D SLAM for ROS 2: **one point cloud per floor and a global one, without the floors
-collapsing into each other.** RGB-D camera, 3D LiDAR or both, or a 2D laser scanner on a ground robot; IMU,
-barometer and external odometry are optional; everything is configured with one YAML profile. `strataslam doctor` checks your setup before you
-map, and an offline tool fuses the floors, even without any visual overlap, in a gravity-aligned
-4-degree-of-freedom group (SE(2)×ℝ).
-
-Status: **v0.5.1**. Licensed under Apache-2.0; third-party dependencies are in [THIRD_PARTY.md](THIRD_PARTY.md).
-
-## Why
-
-When a robot changes floor (elevator, stairs, ramp, drone) current SLAM systems lose the height (an
-elevator cabin moves with the sensor), close false loops between identical-looking floors, or reset the
-origin in a dark stairwell. StrataSLAM keeps **one submap per floor** (no online code path accepts a loop
-between two floors), detects and classifies each transition, and fuses the floors offline with the
-transition constraints, the barometer, structural anchors and a weak floor-height prior.
-
-## Quick start
-
-```bash
-# ROS 2 Jazzy (Ubuntu 24.04) or Lyrical (Ubuntu 26.04: lyrical for jazzy below). The first build downloads
-# small_gicp (pinned commit): it needs network.
-mkdir -p ~/strataslam_ws/src && cd ~/strataslam_ws/src
-git clone https://github.com/EasyNavigation/StrataSLAM.git && cd ..
-source /opt/ros/jazzy/setup.bash
-src/StrataSLAM/scripts/install_deps.sh ros          # apt: GTSAM, Eigen, yaml-cpp, OpenCV, libpng, libjpeg, pybind11, GTest
-colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release
-source install/setup.bash
-strataslam --help                                   # the command line: doctor, map, fuse, export, eval, ...
-```
-
-**Every new terminal** needs the workspace sourced before `strataslam`, `ros2 launch strataslam_ros` or
-`ros2 run strataslam_ros` (otherwise `strataslam: command not found`):
-
-```bash
-source ~/strataslam_ws/install/setup.bash          # or once: echo "source ~/strataslam_ws/install/setup.bash" >> ~/.bashrc
-```
-
-No sensor at hand? [A first map, start to finish](docs/user/mapping.md#a-first-map-start-to-finish-simulated-building)
-maps a simulated two-storey building from a rosbag the simulator writes.
-
-## Running with ROS 2
-
-Everything is configured by one YAML profile. Copy the template of your kind of robot and set its topics and frames
-([profiles](docs/user/profiles.md)): `ground_camera`, `ground_lidar`, `ground_lidar_camera_imu`,
-`ground_lidar_camera_imu_baro` (every sensor, elevators), `handheld_camera_imu` or `aerial_lidar_camera_imu`.
-
-```bash
-P=$(ros2 pkg prefix strataslam_ros)/share/strataslam_ros/profiles
-cp $P/ground_lidar.yaml ~/my_robot.yaml      # then edit topics and frames
-```
-
-**Mapping with a real robot.** With the robot's drivers running:
-
-```bash
-strataslam doctor ~/my_robot.yaml            # checks topics, rates, TF and sync against the profile
-ros2 launch strataslam_ros strataslam.launch.py profile:=$HOME/my_robot.yaml viewer:=true
-# drive the robot around, across floors if you like; then save the map (Ctrl+C saves it too):
-ros2 service call /strataslam_node/save_map std_srvs/srv/Trigger
-```
-
-**From a recorded rosbag.** Record the topics of the profile with TF, then process the bag offline: every message
-in order, none dropped, so a run repeats exactly (with `runtime: {threads: 1}` bit for bit). The map is saved when the
-bag ends.
-
-```bash
-ros2 bag record -o my_run /points /tf /tf_static   # the profile's topics, here ground_lidar's
-strataslam doctor ~/my_robot.yaml --bag my_run
-ros2 launch strataslam_ros strataslam.launch.py profile:=$HOME/my_robot.yaml bag:=my_run viewer:=true
-```
-
-**With a navigation stack.** StrataSLAM publishes `map -> floor_<k> -> odom` (REP-105), so [Nav2](https://nav2.org) or
-[EasyNav](https://github.com/EasyNavigation/EasyNavigation) and RViz see the robot in `map` while it maps. If
-another localizer owns `map -> odom` (AMCL), set `output.publish_tf: false` in the profile
-([TF](docs/user/mapping.md#reference)).
-
-What the node publishes: `/strataslam/odometry`, `/strataslam/path`, `/strataslam/floor_state` (current floor and
-transitions), `/strataslam/floor_cloud` (the current floor's cloud, for RViz) and `/strataslam/map_saved` (where
-the last map was saved); services `~/save_map`,
-`~/new_session` and `~/mark_floor_change`. `viewer:=true` needs `rerun-sdk`
-([live view](docs/user/mapping.md)). Each run is saved under `~/strataslam_maps/<date>_<time>/`; afterwards:
-
-```bash
-strataslam fuse   ~/strataslam_maps/<run>        # the floors into one building (--anchors anchors.yaml if needed)
-strataslam export ~/strataslam_maps/<run>        # one PCD per floor; --format ply for PLY
-strataslam export ~/strataslam_maps/<run> --format grid   # an occupancy grid per floor for nav2 (PGM + YAML)
-```
-
-The user guide is in [docs/user/](docs/user/README.md); the on-disk map format in
-[docs/data_format.md](docs/data_format.md); the design decisions (and the deviations from the plan, each with
-its reason) in [docs/decisions.md](docs/decisions.md).
-
-## Layout
-
-| Directory | Contents |
+| Path | What it is |
 | --- | --- |
-| `strataslam_core/` | ROS-free C++ library: config, Pose4 and Lie-group math, frontends, place recognition, floor manager, backend, mapping, I/O, fusion, metrics |
-| `strataslam_sim/` | synthetic multi-floor buildings (stairs, elevator, ramp, atrium), trajectories, sensors with exact ground truth, scenarios S01-S17, benchmarks |
-| `strataslam_msgs/`, `strataslam_ros/` | messages/services, the node, launch file, example profiles, simulator-bag exporter |
-| `strataslam_tools/` | Python: the `strataslam` command line, doctor, evaluation, export, fusion ablation |
+| `StrataSLAM/` | StrataSLAM itself, as a git submodule pinned to its release v0.5.1 (`49758f5`), unmodified. |
+| `patches/experiment_options.patch` | What only the evaluation needs, on top of v0.5.1 (below). |
+| `setup.sh` | Fetches the submodule and applies the patch; running it again does nothing. |
+| `experiments/` | The data, the scripts that produced and scored them, the profiles, and the provenance. |
 
-## Build and test
+## The experiment options
 
-Installation, for users and from a clean machine: [docs/user/install.md](docs/user/install.md). For development:
+StrataSLAM maps with a per-floor partition and nothing else; the patch adds the controls a user never sets, which the
+evaluation compares it with, and the evaluation code that StrataSLAM later removed (its ADR-0079):
+
+- A single map with no partition (`BackendConfig::debug_disable_floor_gating`, runner `--no-partition`) and the
+  negative control S04 that uses it, with two fixes of that single map (a keyframe inserted twice, an unlinked keyframe
+  left as an island).
+- A single map guarded by a metric height gate (`BackendConfig::debug_height_gate_m`, an `accept` filter of the BoW and
+  Scan Context queries, runner `--height-gate m`).
+- Missing and wrong heights (runner `--no-height-sensors`, `--accel-bias sigma`) and a vertical drift of the odometry
+  (`SystemTuning::debug_vertical_drift`, runner `--vertical-drift fraction`).
+- The fusion ablation: the `se3soft` and `euler` formulations (`strataslam fuse --formulation`, `ablation_factors.hpp`),
+  `strataslam_fusion_ablation`, `strataslam_fusion_ablation_synthetic` and `strataslam_tools/bench/fusion_ablation.py`.
+- Their tests, and StrataSLAM's results and scenario reports regenerated with S04 and the ablation
+  (`docs/results.md`, `docs/scenarios.md`, `scripts/make_results.sh`).
+
+With none of them set, the mapping path is v0.5.1's: when StrataSLAM removed them (ADR-0079) it checked that the
+scenarios and the recordings map the same without them. [`experiments/NOTES.md`](experiments/NOTES.md) gives the design and results of each option.
+
+## Getting started
 
 ```bash
-# Core and simulator, no ROS needed (scripts/install_deps.sh core installs the system packages):
-cmake -S superbuild -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
-ctest --test-dir build --output-on-failure -j4                 # unit tests + scenarios S01-S17 (seed 42)
-python3 scripts/run_seeds.py --runner build/strataslam_sim/strataslam_scenario_runner --seeds 1001-1020   # 20 seeds
-# Python (lint and types as in CI):
-pip install -e "strataslam_tools[dev]"
-ruff check . && (cd strataslam_tools && mypy strataslam_tools)
-STRATASLAM_SAMPLE_BIN=build/strataslam_core/strataslam_write_sample_clouds STRATASLAM_EVAL_BIN=build/strataslam_core/strataslam_eval_tool pytest strataslam_tools/tests
-python3 scripts/license_audit.py --ldd build/strataslam_core/libstrataslam_core.so && python3 scripts/check_links.py
-# ROS 2, from a workspace with this repository in src/:
-colcon build && colcon test
-# The install guide itself, in clean Docker containers:
-scripts/check_install.sh core && scripts/check_install.sh ros
-# Before pushing: the CI's quick checks (clang-format, clang-tidy on the changed sources, ruff, mypy, links, licences);
-# --install-hook runs them before every git push
-scripts/check_before_push.sh --install-hook
+mkdir -p ws/src && cd ws/src
+git clone --recursive https://github.com/jmguerreroh/StrataSLAM_experiments.git
+StrataSLAM_experiments/setup.sh
+cd .. && colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release
 ```
 
-Sanitizers: `-DSTRATASLAM_ENABLE_SANITIZERS=ON`. Coverage: `-DSTRATASLAM_ENABLE_COVERAGE=ON` then
-`scripts/check_coverage.py`. Lint: `run-clang-tidy -p build` (`.clang-tidy`). Benchmarks:
-`build/strataslam_sim/strataslam_benchmarks`.
+StrataSLAM's [installation guide](https://github.com/EasyNavigation/StrataSLAM/blob/v0.5.1/docs/user/install.md) lists
+the dependencies (`StrataSLAM/scripts/install_deps.sh ros` installs them). [`experiments/README.md`](experiments/README.md)
+says how to reproduce each table. The CI builds the patched v0.5.1 and runs its tests on ROS 2 Jazzy and Lyrical.
 
-## Results
+## History
 
-[docs/results.md](docs/results.md): the seventeen synthetic scenarios on 20 seeds (pass rate, mean, deviation and worst
-case of every criterion, each failure with its seed), a camera-noise study, the fusion ablation, TUM RGB-D fr1/fr2 and
-a KITTI drive. [docs/scenarios.md](docs/scenarios.md) has the full report of every scenario on the CI seed. Both are
-written by `scripts/make_results.sh` (ADR-0035). [docs/benchmarks.md](docs/benchmarks.md) keeps the history of the
-real-data and performance figures, one row per measurement, taken from the same script's output.
+Until commit `71a7cbc` this repository was a fork of StrataSLAM with these options in place, and
+[`experiments/PROVENANCE.md`](experiments/PROVENANCE.md) cites the commits of that fork that produced the data; they
+remain in the history. Outside `experiments/` and the CI, v0.5.1 with the patch is, file for file, the tree of `71a7cbc`.
 
-## Citing
+## Data licences
 
-Archived on Zenodo: [10.5281/zenodo.24682464](https://doi.org/10.5281/zenodo.24682464) (every version; each release
-has its own DOI there too). The citation metadata are in [CITATION.cff](CITATION.cff).
-
-## Acknowledgements
-
-This work is part of the project AURORAS (PID2024-161761OB-C22), funded by MICIU/AEI/10.13039/501100011033.
+Elevator-VIGS (CC BY-NC 4.0), KITTI (CC BY-NC-SA 3.0), Odyssey (CC BY 4.0) and VBR (CC BY-SA 4.0) are not
+redistributed here: only the tools that download or convert them, and the numbers obtained on them. The Summit XL
+recordings are not public; the repository holds only numbers obtained on them. The code is under the
+[Apache 2.0 licence](LICENSE).

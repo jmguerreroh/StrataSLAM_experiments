@@ -1,6 +1,6 @@
 # Provenance of `data/`
 
-Every file of `data/` but `public_gt.csv` was produced on 2026-12-03/04 by the code of commit `c244d71` of this repository (the parent of
+Every file of `data/` but `public_gt.csv` and the files of the [comparison with other systems](#other-systems-on-identical-floors-and-public-data-2026-12-04) was produced on 2026-12-03/04 by the code of commit `c244d71` of this repository (the parent of
 the commit that added this file), which is StrataSLAM 0.5.0 (`5399cf1`) merged in `058217d` with this fork's
 evaluation code. The C++ was built once at `058217d` (`colcon build --symlink-install --cmake-args
 -DCMAKE_BUILD_TYPE=Release`); `c244d71` adds only Python under `experiments/` (`sensor_ablation.py`, `summit/`, a
@@ -10,6 +10,11 @@ numbers to the last digit).
 
 Later commits change none of those files and no result; the one that adds `public_gt.csv` says below how it was made. `e5efaad` writes the fusion ablation's factors against StrataSLAM's GTSAM
 compatibility names, so that they build on ROS 2 Lyrical (GTSAM 4.3) as well; on Jazzy they compile to the same code.
+
+The commits cited here belong to the time this repository was a fork of StrataSLAM. Since the commit after `71a7cbc` it
+holds only the evaluation: StrataSLAM is the submodule `StrataSLAM/` pinned to v0.5.1 and the evaluation code is
+`patches/experiment_options.patch`; v0.5.1 with the patch is, outside `experiments/` and the CI, file for file the
+tree of `71a7cbc`, so the code that produced these data is unchanged.
 StrataSLAM 0.5.1 (`49758f5`), merged after it, only fixes 0.5.0's clang-tidy findings in the floor stacking search
 (the same maps). The paper's sensor ablation calls `E3b` and `E4b` E3 and E4.
 
@@ -58,3 +63,82 @@ SHA-256 (`sha256sum` from `experiments/`):
 | `data/scenarios/seeds.jsonl` | `7b2642b4fb22f401a9cd850d3b4c03e658930b0edcdc17f17851d4cfe7eb7ed8` |
 | `data/scenarios/tum.jsonl` | `2a06c601e48de7edf38b9d9ed532444c6e7470ec9e827b5929ae3db39ee1a148` |
 | `data/sensor_ablation.csv` | `5351df70914525b5dd64e22cff81e671f4ed42c6a26d5364a9bb3553781196a9` |
+
+## Other systems on identical floors and public data (2026-12-04)
+
+`data/baselines/elevator_identical.csv`, `ramp_roundtrip.csv`, `RR_labels.csv` and `public_gt_baselines.csv` were
+produced on 2026-12-04, after the files above, on the same machine, by the scripts now in `baselines/` (run then from
+outside the repository with absolute paths; the copies here take the paths as arguments, and give the same files: see
+Checks). Recordings: the Summit XL bags E1 (`summit_20261130_101934_E1`), E2 (`summit_20261201_114831_E2`), E3
+(`summit_20261203_120119_E3`) and E4 (`summit_20261203_113920_E4`), identical floors joined by an elevator, and RR
+(`summit_20261202_161738`), a ramp round trip; Odyssey's ParkingGarage1-3 and UndergroundCarPark1 and VBR's
+`diag_train0`, converted as for `public_gt.csv`.
+
+Systems:
+
+- StrataSLAM 0.5.0: the build of this fork used for `public_gt.csv` (`e5efaad`, not rebuilt since), offline, one
+  thread. E1-E4 and RR mapped with `profiles/summit_lidar.yaml` as `multifloor.mode: floors` and `single`
+  (`baselines/run/strataslam/run_all.sh` writes those profiles, adding only `output.map_dir`); `E4_LWIBC_single` with
+  `profiles/summit_lidar_camera_baro.yaml`, `multifloor.mode: single`, `output.fuse_on_save: false`. The rows score
+  the online placement of each floor.
+- RTAB-Map 0.23.13 (`ros-jazzy-rtabmap-ros` 0.23.13 from apt; its core library package `ros-jazzy-rtabmap` is
+  0.23.14): `baselines/run/rtabmap/rtabmap_lidar.launch.py`, the example `rtabmap_examples/lidar3d.launch.py` with its
+  default parameters (changes in its header), in three configurations: ICP odometry alone, with the wheel odometry as
+  its guess, and with the IMU. RTAB-Map has no offline bag reader: the bag plays at real time with `/clock`, three cores
+  per run (`taskset`). Three runs per recording and configuration (45).
+- S-Graphs 2.0: Docker image `sntarg/s_graphs@sha256:b024cdcaa5f0e99ce3d4556a40a048204bcae9883e8534803e525038e901ffca`
+  (the image pulled for the `real_collapse.csv` rows, ROS 2 Humble), `baselines/run/sgraphs/s_graphs.yaml` (the
+  package's config with the plane frames set to `base_footprint`), its own LiDAR odometry, the bag at real time with
+  `/clock`, six cores per container. Three runs per recording (15).
+- KISS-SLAM 0.0.2 (pip, in a venv: Python 3.12, rosbags 0.11.11, Open3D 0.20.0, KISS-ICP 1.3.0), default
+  configuration, offline, cores 0-1. One run per recording; on E1, E2 and E4 it aborts soon after an elevator ride, while
+  validating a loop closure (Open3D: "Source and/or Target pointcloud is empty"), which the CSV keeps as a row
+  without values.
+- On Odyssey and VBR, RTAB-Map runs ICP alone (`baselines/run/rtabmap_public/`, the same launch with the frame,
+  cloud topic and deskewing as arguments: Odyssey `base_link`, VBR `os_sensor`, `/ouster/points`), the bag played at
+  0.3x on cores 2-4. Even so its odometry did not keep up and processed only part of the scans: 1149 of 2239 (51 %) on
+  ParkingGarage1, 1449/2721 (53 %) on ParkingGarage2, 1456/2669 (55 %) on ParkingGarage3, 988/1783 (55 %) on
+  UndergroundCarPark1 and 6867/10033 (68 %) on `diag_train0`. VBR runs without deskewing: with it (the example's
+  setting), the ICP odometry lost track at about 25 s into the sequence and did not recover. On ParkingGarage2 (and on
+  the Summit runs E1 odom r1, E2 imu r1 and r2, E2 odom r2, RR odom r3) rtabmap died on SIGINT before saving its
+  optimized graph; `baselines/rtab_fill_poses.sh` re-optimized the stored graph with `rtabmap-export --poses`
+  (RTAB-Map's own optimizer) into `rtabmap_poses.txt`, which the scorers read in that case. KISS-SLAM ran on the
+  same sequences (`baselines/run/kiss/run_public.sh`), offline.
+
+Scoring: E1-E4 by `baselines/elevator_loops_snap.py` (levels from the IMU's elevator rides, each snapped to a whole
+number of floors of 3.92 m; KISS-SLAM by `kiss_elevator.py`), against `baselines/dump_bag.py`'s dump of each bag's
+wheel odometry and IMU; RR by `baselines/count_loops.py` (through `count_loops_rt.py`) against
+`baselines/floor_labels_roundtrip.py`'s labels (`RR_labels.csv`); the public sequences by
+`baselines/score_traj_gt.py`, as `public_gt/score_public_gt.py` scores StrataSLAM (4-DoF alignment). The other
+systems' rows of `real_collapse.csv` and `elevator_collapse.csv` (2026-11-27/28) came from the earlier versions of
+the same tools: `count_loops.py`, `elevator_loops.py`, `floor_labels.py`, and the runners `run/rtabmap/run_all.sh`,
+`run_imu.sh` and `run/sgraphs/run_all.sh`; they were not scored again here.
+
+| Data | Command |
+| --- | --- |
+| dumps and RR labels (`labels/`, not versioned: the dumps are the bags' raw IMU and wheel odometry) | `baselines/run/dump_labels.sh <summit bags> <campaign>/labels` |
+| StrataSLAM maps | `baselines/run/strataslam/run_all.sh <summit bags> <campaign>/strata` (five at a time, one `ROS_DOMAIN_ID` each) |
+| RTAB-Map maps | `baselines/run/rtabmap/worker.sh <cores> <domain> <campaign>/rtabmap` (domains 170-173, sharing `queue.txt`: lines `<bag name> <bag> <none\|odom\|imu> <run>`), two more workers by `more_workers.sh` |
+| S-Graphs maps | `baselines/run/sgraphs/convert_bags.sh <summit bags> <converted>`, then `baselines/run/sgraphs/worker.sh 8-13 <campaign>/sgraphs <converted>` and the same on `14-19` (`queue.txt`: lines `<bag name> <run>`) |
+| KISS-SLAM | `baselines/run/kiss/run_all.sh <list> <campaign>/kiss` (lines `<bag name> <bag>`); `run_public.sh <list> <campaign>/kiss/public` |
+| `elevator_identical.csv`, `ramp_roundtrip.csv` | `baselines/build_runs.py <campaign>` |
+| `RR_labels.csv` | `baselines/floor_labels_roundtrip.py <campaign>/labels/RR.npz data/baselines/RR_labels.csv` (within `dump_labels.sh`) |
+| RTAB-Map on Odyssey and VBR | `baselines/run/rtabmap_public/worker.sh 2-4 174 <queue> <campaign>/rtabmap_public/runs` (queue lines `<name> <converted>/bag <frame>`), `diag_train0` again with `run_one.sh <bag> os_sensor <out> 174 false` |
+| `public_gt_baselines.csv` | `baselines/score_traj_gt.py data/baselines/public_gt_baselines.csv "KISS-SLAM 0.0.2:<name>:<kiss out>/<name>/slam_output/latest/<bag>_poses_tum.txt:<converted>" ... "RTAB-Map 0.23.13:<name>:<rtabmap_public runs>/<name>/rtabmap.db:<converted>" ...` (KISS-SLAM first, Odyssey before VBR). Run then as one call per system and data set, with the system named `kiss` and `rtab`; merged here with the names and versions, every column kept |
+| The per-system summary rows | `baselines/table2_summary.py` (reads `data/baselines/`) |
+| The real-data figure (E4) | `fig_real/strata_export.py <ablation>/maps/E4b_LWIBC fused <campaign>/labels/E4.npz strata_E4_LWIBC_fused.npz` (the sensor ablation's LWIBC map of E4, `sensor_ablation.csv`) and `fig_real/strata_export.py <campaign>/strata/E4_LWIBC_single online <campaign>/labels/E4.npz strata_E4_LWIBC_single.npz`, then `CAMPAIGN_DIR=<campaign> fig_real/cand_pair.py fig_real_e4.png strata_E4_LWIBC_fused.npz "StrataSLAM (per-floor maps)" 0/161 strata_E4_LWIBC_single.npz "Single map, same sensors" 113/241` (and the same with `fig_real_e4.pdf`) |
+
+Checks, from the copies in this repository on the original outputs: `build_runs.py` writes `elevator_identical.csv`
+and `ramp_roundtrip.csv` byte-identical; `score_all.sh` gives the per-bag scores of the campaign (E1-E4, RR, coverage)
+byte-identical; `floor_labels_roundtrip.py` gives `RR_labels.csv` byte-identical; `score_traj_gt.py` gives
+`public_gt_baselines.csv` byte-identical; `strata_export.py` gives both clouds of the figure array-identical, and
+`cand_pair.py` its PNG pixel-identical.
+
+SHA-256 (`sha256sum` from `experiments/`):
+
+| File | SHA-256 |
+| --- | --- |
+| `data/baselines/RR_labels.csv` | `34360c1e24125c51501d3ab3f6eecc3d82bf03f3eed4458dcc54d655fb9433c4` |
+| `data/baselines/elevator_identical.csv` | `408813f64968c6271765f0ef5f989c09d5915657fe6efad592c2da9f5268a795` |
+| `data/baselines/public_gt_baselines.csv` | `a9736766d9bfea442f689f373280ea6fc099d4fd005a1e7b847fd73687b2ad56` |
+| `data/baselines/ramp_roundtrip.csv` | `15e7762e36fb4a28ecdbc44799090eaa9b6974750774650db00c1febde2c255b` |

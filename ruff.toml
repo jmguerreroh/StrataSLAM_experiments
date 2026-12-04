@@ -1,3 +1,2 @@
-# Lint configuration for the repository (CI: `ruff check .` at the root). strataslam_tools/pyproject.toml
-# repeats the same settings for the package.
+# Lint configuration of the experiment scripts (CI: `ruff check experiments`).
 line-length = 100

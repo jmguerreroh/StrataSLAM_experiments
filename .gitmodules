@@ -1,0 +1,3 @@
+[submodule "StrataSLAM"]
+	path = StrataSLAM
+	url = https://github.com/EasyNavigation/StrataSLAM.git

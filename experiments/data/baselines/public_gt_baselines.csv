@@ -1,0 +1,11 @@
+system,sequence,ate_m,ate_max_m,height_rmse_m,height_max_m,poses,coverage
+KISS-SLAM 0.0.2,ParkingGarage1,0.368,0.738,0.176,0.351,2238,1.0
+KISS-SLAM 0.0.2,ParkingGarage2,0.326,0.708,0.097,0.247,2720,1.0
+KISS-SLAM 0.0.2,ParkingGarage3,0.384,0.616,0.28,0.502,2668,1.0
+KISS-SLAM 0.0.2,UndergroundCarPark1,0.229,0.432,0.139,0.235,1782,0.999
+KISS-SLAM 0.0.2,diag_train0,0.867,3.295,0.802,3.093,10032,1.0
+RTAB-Map 0.23.13,ParkingGarage1,0.405,0.824,0.363,0.813,185,0.996
+RTAB-Map 0.23.13,ParkingGarage2,0.216,0.384,0.137,0.363,203,0.982
+RTAB-Map 0.23.13,ParkingGarage3,0.312,0.901,0.246,0.811,201,0.997
+RTAB-Map 0.23.13,UndergroundCarPark1,0.262,0.455,0.25,0.438,131,0.996
+RTAB-Map 0.23.13,diag_train0,1.237,1.748,0.199,0.531,884,0.992

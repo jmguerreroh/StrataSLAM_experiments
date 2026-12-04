@@ -1,8 +1,8 @@
 # StrataSLAM experiments
 
-This repository is [StrataSLAM](https://github.com/EasyNavigation/StrataSLAM) plus what only the evaluation needs:
-debug controls a user never sets, the scripts that run the experiments, and the data they produced. Everything
-outside `experiments/` is StrataSLAM, with these additions:
+The data of StrataSLAM's evaluation and the scripts that produced and scored them. They run on StrataSLAM v0.5.1 (the
+submodule `../StrataSLAM`) with `../patches/experiment_options.patch` applied by `../setup.sh` (see the
+[repository's README](../README.md)), which adds debug controls a user never sets:
 
 | Addition | Where | Notes |
 | --- | --- | --- |
@@ -10,18 +10,9 @@ outside `experiments/` is StrataSLAM, with these additions:
 | Missing and wrong heights | runner `--no-height-sensors`, `--accel-bias sigma` | E1 |
 | Two fixes of the single-map control (a keyframe inserted twice, an unlinked keyframe left as an island) | `backend.cpp` | E1 |
 | A vertical drift of the odometry | `SystemTuning::debug_vertical_drift`; runner `--vertical-drift fraction` | [E2](NOTES.md#e2--a-vertical-drift-of-the-odometry) |
+| The negative control S04, a single map without the floor gate | `BackendConfig::debug_disable_floor_gating` | StrataSLAM's ADR-0079 removed it |
+| The fusion ablation (`se3soft` and `euler`) | `strataslam fuse --formulation`, `strataslam_fusion_ablation*`, `strataslam_tools/bench/fusion_ablation.py` | StrataSLAM's ADR-0079 removed it |
 
-Keeping up with StrataSLAM:
-
-```bash
-git remote add upstream https://github.com/EasyNavigation/StrataSLAM.git   # once
-git fetch upstream && git merge upstream/main
-```
-
-StrataSLAM later removed two pieces of evaluation code that this fork keeps: the fusion ablation (`se3soft` and `euler`,
-`strataslam fuse --formulation`, `strataslam_fusion_ablation*`, `strataslam_tools/bench/fusion_ablation.py`) and the
-negative control S04 with `BackendConfig::debug_disable_floor_gating` (ADR-0079 there). When a merge brings that
-removal, resolve it keeping this side: those files and branches stay.
 Per-recording numbers removed from StrataSLAM's ADRs are in [ADR_RESULTS.md](ADR_RESULTS.md).
 
 Elevator-VIGS (CC BY-NC 4.0), KITTI (CC BY-NC-SA 3.0), Odyssey (CC BY 4.0) and VBR (CC BY-SA 4.0) are not
@@ -48,25 +39,38 @@ redistributed here: only the tools that download or convert them, and the number
 | `data/sensor_ablation.csv` | Output of `sensor_ablation.py` (per sequence, configuration and map, unfused and fused). |
 | `data/evigs_results_no_accel_bias.csv` | `elevator_vigs_batch.py` on the 16 real sequences with `imu.accel_bias: false`. |
 | `data/real_prueba00_*` | Output of `export_real_collapse.py` on the bag `prueba_00`. |
-| `data/scenarios/` | Output of `scripts/make_results.sh`: `results.md` and `scenarios.md` (S01-S17 over seeds 1001-1020, camera noise, fusion ablation, real data, runtimes), the per-run JSONL of each part, `kitti.json` and `tum.jsonl` (StrataSLAM's own ATE) and `benchmarks.json`. |
-| `data/baselines/real_collapse.csv`, `elevator_collapse.csv`, `single_level.csv` | The Summit XL runs (prueba_00, prueba_03, the elevator) and KITTI/TUM: StrataSLAM's rows from the runs above, and the other systems' (RTAB-Map, KISS-SLAM, KISS-ICP, S-Graphs 2.0; system, version and configuration in each row), run by the authors. The tools that ran those are not in this repository. |
+| `data/scenarios/` | Output of `StrataSLAM/scripts/make_results.sh`: `results.md` and `scenarios.md` (S01-S17 over seeds 1001-1020, camera noise, fusion ablation, real data, runtimes), the per-run JSONL of each part, `kitti.json` and `tum.jsonl` (StrataSLAM's own ATE) and `benchmarks.json`. |
+| `data/baselines/real_collapse.csv`, `elevator_collapse.csv`, `single_level.csv` | The Summit XL runs (prueba_00, prueba_03, the elevator) and KITTI/TUM: StrataSLAM's rows from the runs above, and the other systems' (RTAB-Map, KISS-SLAM, KISS-ICP, S-Graphs 2.0; system, version and configuration in each row), run by the authors. The tools that ran and scored the Summit XL runs are in `baselines/` (runners in `baselines/run/`); those of the KITTI/TUM rows are not in this repository. |
+| `data/baselines/elevator_identical.csv`, `ramp_roundtrip.csv` | Output of `baselines/build_runs.py`: one row per run of StrataSLAM (floors and single map), RTAB-Map (ICP, + wheels, + IMU; three runs each), S-Graphs 2.0 (three runs) and KISS-SLAM (one run) on E1-E4 (identical floors joined by an elevator) and RR (a ramp round trip): loop closures, those across floors, coverage of the run, and level heights (E1-E4) or the gap between the floors (RR). |
+| `data/baselines/RR_labels.csv` | Output of `baselines/floor_labels_roundtrip.py` on RR: the floor of every instant (10 Hz), from the wheels and the IMU, without any SLAM. |
+| `data/baselines/public_gt_baselines.csv` | Output of `baselines/score_traj_gt.py`: KISS-SLAM and RTAB-Map on Odyssey (ParkingGarage1-3, UndergroundCarPark1) and VBR (`diag_train0`), scored as `public_gt.csv` scores StrataSLAM. |
+| `baselines/dump_bag.py`, `floor_labels.py`, `floor_labels_roundtrip.py` | The reference floors of a Summit XL bag without any SLAM: the wheel odometry and IMU dumped to an `.npz`, then the height from wheel speed x IMU pitch labelled `top`, `bottom` or `between` (first and last plateaus; for a round trip, the start and the farthest plateau). CSV of `t`, `z`, `label`. |
+| `baselines/count_loops.py`, `count_loops_rt.py`, `elevator_loops.py`, `elevator_loops_snap.py`, `kiss_elevator.py`, `handheld_route.py` | Scorers of a map (RTAB-Map database, S-Graphs dump, StrataSLAM map directory; KISS-SLAM output for `kiss_elevator.py`): loop closures, those between floors, level heights. Ramps against the floor labels; elevators against the IMU's rides, each snapped to whole floors of 3.92 m (`_snap`); the hand-held run against a route read from its camera images. CSV on stdout. |
+| `baselines/build_runs.py`, `score_all.sh`, `rtab_fill_poses.sh`, `table2_summary.py` | `build_runs.py` scores every run of the 2026-12-04 campaign into the two CSVs above; `score_all.sh` scores the RTAB-Map and S-Graphs runs per bag (with their coverage); `rtab_fill_poses.sh` re-optimizes the graph of an RTAB-Map database that was not saved; `table2_summary.py` prints the per-system summary rows (runs joining floors, runs completed, height error) from `data/baselines/`. |
+| `baselines/score_traj_gt.py` | Scores a KISS-SLAM trajectory or an RTAB-Map database against a public sequence's reference (4-DoF ATE, height error, coverage). |
+| `baselines/export_sgraphs.py`, `plot_rtabmap.py` | An S-Graphs dump to a cloud and keyframe heights (`.npz`); RTAB-Map maps of a Summit XL bag drawn against the floor labels (`.png`). |
+| `baselines/run/` | The runners: `dump_labels.sh` (the `.npz` dumps and RR's labels), `strataslam/` (StrataSLAM, floors and single map), `rtabmap/` (RTAB-Map 0.23.13 on the Summit XL bags: the launch, a job queue, run and scheduling scripts, the IMU and odometry relays), `rtabmap_public/` (RTAB-Map on Odyssey and VBR), `sgraphs/` (S-Graphs 2.0 in Docker: bag conversion for Humble, its config, the in-container script, a job queue) and `kiss/` (KISS-SLAM 0.0.2). Paths are arguments. |
+| `fig_real/` | The real-data figure on E4: `strata_export.py` and `rtab_export.py` turn a map into a cloud and keyframe heights coloured by level (`.npz`), `cand_pair.py` draws two of them side by side (the figure), `cand_e4.py` an earlier candidate and the renderer `cand_pair.py` uses. |
 | [PROVENANCE.md](PROVENANCE.md) | The commit, versions, machine and commands that produced `data/`, with the SHA-256 of every file. |
 | [NOTES.md](NOTES.md) | Decisions and results of the experiment-only code (E1, E2). |
 
 ## Reproducing
 
 Everything runs offline (rosbag or simulator), one thread, with fixed seeds. Build the workspace as StrataSLAM's
-[installation guide](../docs/user/install.md) says; Python needs `numpy`, `scipy`, `pyyaml` and `matplotlib`.
+[installation guide](../StrataSLAM/docs/user/install.md) (after `../setup.sh`) says; Python needs `numpy`, `scipy`, `pyyaml` and `matplotlib`.
 
 | Result | How |
 | --- | --- |
-| Simulated scenarios S01-S17, 20 seeds; KITTI, TUM, runtimes | `scripts/make_results.sh` (writes `docs/results.md` and `docs/benchmarks.md`) |
+| Simulated scenarios S01-S17, 20 seeds; KITTI, TUM, runtimes | `StrataSLAM/scripts/make_results.sh` (writes `docs/results.md` and `docs/benchmarks.md` in `StrataSLAM/`) |
 | Partition against a height gate | `experiments/height_gate.py <colcon build dir> <out> --jobs 16`; `--summary-only` rebuilds the CSV from the JSONL of a previous run |
 | Elevator-VIGS | `experiments/elevator_vigs/download_elevator_vigs.sh <dataset dir>`, then `elevator_vigs_to_rosbag.py <dataset dir> <ros2 dir>` (ROS 2 sourced), then `experiments/elevator_vigs_batch.py <ros2 dir> experiments/profiles/elevator_vigs_lidar_imu.yaml <out> --jobs 8` (about 25 min) |
 | Real collapse (bags `prueba_00`, `prueba_03`) | Map each bag twice with `experiments/profiles/summit_lidar.yaml`, once as it is (`multifloor.mode: floors`) and once with `multifloor.mode: single`, each with its own `output.map_dir`: `ros2 launch strataslam_ros strataslam.launch.py profile:=<profile> bag:=<bag>` (one `ROS_DOMAIN_ID` per run). Then `experiments/export_real_collapse.py <floors map> <single map> experiments/data/real_prueba03` and, for `prueba_00`, the same with `experiments/data/real_prueba00 -12,70,-40,8,-2,3.2` (its box) |
 | Sensor ablation (Summit XL) | `experiments/sensor_ablation.py <summit bag dir> <out> --jobs 3` (30 runs, about an hour at 3 jobs). The recordings are the authors' own and not public |
 | Public data with ground truth (Odyssey, VBR) | Download the sequences from their sites; `experiments/public_gt/odyssey_to_rosbag.py <extracted sequence> <out>` (ROS 2 sourced) or `experiments/public_gt/vbr_to_rosbag.sh <vbr sequence dir> <out>` (needs `rosbags-convert`); map with `experiments/profiles/odyssey_car.yaml` (then `strataslam fuse <map>`) or `vbr_diag.yaml`; then `experiments/public_gt/score_public_gt.py <out.csv> <name>:<map>:<out> ...` |
 | Figures | `experiments/make_figures.py [--evigs <elevator_vigs_batch out>]`. `fig_gate.pdf` (S03 against S04) also needs `strataslam_dump_scenario S03 experiments/data/dump_S03` and the same for S04 |
+| Other systems on the Summit XL recordings (E1-E4, RR) | `baselines/run/dump_labels.sh <summit bag dir> <campaign>/labels`; then the runners of `baselines/run/` into `<campaign>/strata`, `<campaign>/rtabmap`, `<campaign>/sgraphs` and `<campaign>/kiss` (each script's header says how); then `baselines/build_runs.py <campaign>` (writes `data/baselines/elevator_identical.csv` and `ramp_roundtrip.csv`) and `baselines/table2_summary.py`. The recordings are the authors' own and not public |
+| Other systems on Odyssey and VBR | `baselines/run/kiss/run_public.sh <list> <out>` and `baselines/run/rtabmap_public/worker.sh <cores> <domain> <queue> <out>` on the converted sequences, then `baselines/score_traj_gt.py <out.csv> <system>:<name>:<trajectory or rtabmap.db>:<converted> ...` (needs `strataslam_tools`) |
+| Real-data figure (E4) | `fig_real/strata_export.py <map> fused\|online <campaign>/labels/E4.npz <out.npz>` for each map, then, from the directory of the `.npz`, `CAMPAIGN_DIR=<campaign> fig_real/cand_pair.py <out.png> <left.npz> <title> <cross>/<loops> <right.npz> <title> <cross>/<loops>`; [PROVENANCE.md](PROVENANCE.md) has the exact command |
 
 Notes on the runs:
 

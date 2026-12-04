@@ -1,0 +1,2378 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 87a418a..c061360 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -101,12 +101,6 @@
+ 
+ ### Removed
+ 
+-- The fusion's ablation formulations `se3soft` and `euler`: `strataslam fuse` optimizes `Pose4` only, its
+-  `--formulation` option is gone, and the fusion's YAML files no longer carry a `formulation` key. With them go
+-  `strataslam_fusion_ablation`, `strataslam_fusion_ablation_synthetic`, `strataslam_tools/bench/fusion_ablation.py`
+-  and the nightly's ablation step; `scripts/make_results.sh` has six steps (ADR-0079).
+-- Scenario S04, the negative control without the floor gate, and `BackendConfig::debug_disable_floor_gating`, which it
+-  set: the backend always keeps one graph per floor. The other scenarios keep their numbers (ADR-0079).
+ - The profiles of particular robots (`summit_lidar`, `summit_lidar_sim`, `tiago_lidar_camera`, `tiago_camera_only`): the
+   templates cover them with their topics and frames (`ground_lidar` or `ground_lidar_camera_imu`), and an
+   IMU whose TF is turned about the vertical is learned from the motion (ADR-0058). The ADRs that name them record the
+diff --git a/README.md b/README.md
+index 039026a..a99dba8 100644
+--- a/README.md
++++ b/README.md
+@@ -119,7 +119,7 @@ its reason) in [docs/decisions.md](docs/decisions.md).
+ | `strataslam_core/` | ROS-free C++ library: config, Pose4 and Lie-group math, frontends, place recognition, floor manager, backend, mapping, I/O, fusion, metrics |
+ | `strataslam_sim/` | synthetic multi-floor buildings (stairs, elevator, ramp, atrium), trajectories, sensors with exact ground truth, scenarios S01-S17, benchmarks |
+ | `strataslam_msgs/`, `strataslam_ros/` | messages/services, the node, launch file, example profiles, simulator-bag exporter |
+-| `strataslam_tools/` | Python: the `strataslam` command line, doctor, evaluation, export |
++| `strataslam_tools/` | Python: the `strataslam` command line, doctor, evaluation, export, fusion ablation |
+ 
+ ## Build and test
+ 
+@@ -150,8 +150,9 @@ Sanitizers: `-DSTRATASLAM_ENABLE_SANITIZERS=ON`. Coverage: `-DSTRATASLAM_ENABLE_
+ 
+ ## Results
+ 
+-[docs/results.md](docs/results.md): the sixteen synthetic scenarios on 20 seeds (pass rate, mean, deviation and worst
+-case of every criterion, each failure with its seed), a camera-noise study, TUM RGB-D fr1/fr2 and a KITTI drive. [docs/scenarios.md](docs/scenarios.md) has the full report of every scenario on the CI seed. Both are
++[docs/results.md](docs/results.md): the seventeen synthetic scenarios on 20 seeds (pass rate, mean, deviation and worst
++case of every criterion, each failure with its seed), a camera-noise study, the fusion ablation, TUM RGB-D fr1/fr2 and
++a KITTI drive. [docs/scenarios.md](docs/scenarios.md) has the full report of every scenario on the CI seed. Both are
+ written by `scripts/make_results.sh` (ADR-0035). [docs/benchmarks.md](docs/benchmarks.md) keeps the history of the
+ real-data and performance figures, one row per measurement, taken from the same script's output.
+ 
+diff --git a/docs/decisions.md b/docs/decisions.md
+index c2ea520..e40a4de 100644
+--- a/docs/decisions.md
++++ b/docs/decisions.md
+@@ -1487,30 +1487,6 @@ collapses, but the floor height error passes in 4 and 3 of 5 runs at 640x480 and
+ on the gentle ramp of S17 (4 and 2): the height of a ramp is the visual odometry's, and its noise adds up along the
+ flights. `docs/seeds_baseline.json` holds S16 at 20 of 20 and S17 at 15 of 20.
+ 
+-## ADR-0079 · Code that only evaluated the method leaves the repository
+-
+-Two parts of the repository served to evaluate the method, never to map with it. The fusion ablation (spec 12.5,
+-ADR-0040, ADR-0049) optimized the floors with two other formulations besides `Pose4`: `se3soft` (Pose3 nodes with a
+-soft roll/pitch prior) and `euler` (a plain (x, y, z, yaw) vector), selected by `strataslam fuse --formulation`, with
+-their own factors (`ablation_factors.hpp`), two simulator tools and a script that tabled them. `lie4` had the lowest
+-rotation error where they differed and was the default; a user had no reason to choose the others. The negative
+-control S04 ran S03 with `BackendConfig::debug_disable_floor_gating`, one graph for every floor and no gate, to show
+-that the scenario detects the collapse the gate prevents; the flag was never in a profile, and its branches ran
+-through the backend and the pipeline.
+-
+-**Decision.** Both leave the repository. The fusion has one formulation, `Pose4`: `--formulation` is gone from
+-`strataslam fuse` and from `strataslam_fuse`, and `floor_transforms.yaml` and `fusion_report.yaml` no longer carry a
+-`formulation` key. The backend always keeps one graph per floor. S04 is retired and the other scenarios keep their
+-numbers; `scripts/run_seeds.py` runs S01-S17 without it, and `scripts/make_results.sh` has six steps (the fourth, the
+-ablation, is gone). What they checked stays checked: the fusion by S07 and S11 (every seed of the nightly and of
+-`docs/results.md`) and by `fusion_test.cpp`; the gate by its three layers' tests (`BackendGating.*`), by the layer-1
+-check of every scenario (no candidate from another floor) and by the scenarios with identical floors (S03, S11, S15,
+-S16, S17), which fail on a collapse.
+-
+-**Result.** The mapping path is unchanged: the scenarios over seeds 1001-1020 and the camera-noise runs give the tables
+-of `docs/results.md` line for line (without S04's rows), and the recordings the same maps. The core's line coverage goes
+-from 87.4 % to 87.3 % (the ablation's factors were tested); every area stays over its threshold (spec 12.9).
+-
+ ## ADR-0080 · Out of confined spaces the gyroscope vetoes the turns it did not see
+ 
+ ADR-0060 gave a confined space's scans the gyroscope's rotation and, for 10 s after one, gave it also to a scan turned
+diff --git a/docs/results.md b/docs/results.md
+index 8c698a1..6274910 100644
+--- a/docs/results.md
++++ b/docs/results.md
+@@ -1,6 +1,6 @@
+ # Results
+ 
+-Generated by `scripts/make_results.sh` (2026-11-15, 72d6632-dirty; the real data and performance are those of 2026-11-08, c7eaa80-dirty, which the changes since leave unchanged; the scenarios (seed 42, seeds 1001-1020 and camera noise) rerun on 2026-11-18 with ADR-0082 to ADR-0084; one thread, fixed seeds). Acceptance over seeds: ADR-0035.
++Generated by `scripts/make_results.sh` (2026-11-15, 72d6632-dirty; the fusion ablation, real data and performance are those of 2026-11-08, c7eaa80-dirty, which the changes since leave unchanged; one thread, fixed seeds). Acceptance over seeds: ADR-0035.
+ 
+ ## Scenarios S01-S17 over seeds 1001-1020
+ 
+@@ -18,6 +18,7 @@ Generated by `scripts/make_results.sh` (2026-11-15, 72d6632-dirty; the real data
+ |  |  |  | map_coverage | 1 | 0 | 1 |
+ |  |  |  | floors | 2 | 0 | 2 |
+ |  |  |  | cross_floor_candidates | 0 | 0 | 0 |
++| S04 | 20 | 20 | collapse_rate | 0.8561 | 0.0043 | 0.85 |
+ | S05 | 20 | 20 | floor_height_err_m | 0.06367 | 0.02 | 0.1012 |
+ |  |  |  | collapse_rate | 0 | 0 | 0 |
+ |  |  |  | floors | 2 | 0 | 2 |
+@@ -92,6 +93,7 @@ Generated by `scripts/make_results.sh` (2026-11-15, 72d6632-dirty; the real data
+ |  |  |  | map_coverage | 1 | 0 | 1 |
+ |  |  |  | floors | 2 | 0 | 2 |
+ |  |  |  | cross_floor_candidates | 0 | 0 | 0 |
++| S04 | 5 | 5 | collapse_rate | 0.8536 | 0.0032 | 0.85 |
+ | S05 | 5 | 5 | floor_height_err_m | 0.0644 | 0.016 | 0.09129 |
+ |  |  |  | collapse_rate | 0 | 0 | 0 |
+ |  |  |  | floors | 2 | 0 | 2 |
+@@ -164,6 +166,7 @@ Generated by `scripts/make_results.sh` (2026-11-15, 72d6632-dirty; the real data
+ |  |  |  | floors | 2 | 0 | 2 |
+ |  |  |  | cross_floor_candidates | 0 | 0 | 0 |
+ | | | | *failure* | | | 1x: 1005: floor height error 0.190615 > 0.15 m |
++| S04 | 5 | 5 | collapse_rate | 0.7781 | 0.12 | 0.5385 |
+ | S05 | 5 | 5 | floor_height_err_m | 0.06139 | 0.02 | 0.09129 |
+ |  |  |  | collapse_rate | 0 | 0 | 0 |
+ |  |  |  | floors | 2 | 0 | 2 |
+@@ -221,6 +224,37 @@ Generated by `scripts/make_results.sh` (2026-11-15, 72d6632-dirty; the real data
+ | | | | *failure* | | | 4x: 1001: floor height error 1.512043 > 0.250000 m; 1002: floor height error 0.270534 > 0.250000 m; 1003: floor height error 0.854264 > 0.250000 m; 1004: floor height error 0.598226 > 0.250000 m |
+ | | | | *failure* | | | 1x: 1001: expected 2 submaps, got 3 |
+ 
++## Fusion ablation on S07/S11 (seeds 2001-2020, same inputs per seed)
++
++| Scenario | Formulation | 4-DoF translation (m) | 4-DoF rotation (deg) | Optimization time (ms) | Converged |
++| --- | --- | --- | --- | --- | --- |
++| S07 | lie4 | 0.1349 ± 0.1249 | 0.7054 ± 1.4169 | 3.8629 ± 2.0325 | 20/20 |
++| S07 | se3soft | 0.1325 ± 0.1258 | 0.6532 ± 1.4201 | 4.8758 ± 1.2802 | 20/20 |
++| S07 | euler | 0.1349 ± 0.1249 | 0.7054 ± 1.4169 | 3.5461 ± 1.0481 | 20/20 |
++| S11 | lie4 | 0.0619 ± 0.0225 | 0.0871 ± 0.0545 | 4.6296 ± 1.4747 | 20/20 |
++| S11 | se3soft | 0.0619 ± 0.0226 | 0.0866 ± 0.0541 | 6.2000 ± 3.0163 | 20/20 |
++| S11 | euler | 0.0619 ± 0.0225 | 0.0871 ± 0.0545 | 4.5994 ± 1.8295 | 20/20 |
++
++## Fusion ablation on synthetic floor graphs (seeds 1-20, ADR-0040)
++
++| Scenario | Formulation | 4-DoF translation (m) | 4-DoF rotation (deg) | Optimization time (ms) | Converged |
++| --- | --- | --- | --- | --- | --- |
++| chain | lie4 | 0.1643 ± 0.0677 | 1.2717 ± 0.4417 | 2.4937 ± 1.5059 | 20/20 |
++| chain | se3soft | 0.1641 ± 0.0678 | 1.2714 ± 0.4418 | 3.2445 ± 1.8794 | 20/20 |
++| chain | euler | 0.1643 ± 0.0677 | 1.2717 ± 0.4417 | 2.3351 ± 1.3422 | 20/20 |
++| chain-nognc | lie4 | 0.1643 ± 0.0677 | 1.2717 ± 0.4417 | 0.4440 ± 0.1539 | 20/20 |
++| chain-nognc | se3soft | 0.1641 ± 0.0678 | 1.2714 ± 0.4418 | 0.5683 ± 0.0757 | 20/20 |
++| chain-nognc | euler | 0.1643 ± 0.0677 | 1.2717 ± 0.4417 | 0.3991 ± 0.0296 | 20/20 |
++| sparse | lie4 | 1.2606 ± 1.5660 | 12.8329 ± 21.5761 | 0.3279 ± 0.2304 | 20/20 |
++| sparse | se3soft | 1.2606 ± 1.5660 | 12.8329 ± 21.5761 | 0.4041 ± 0.2779 | 20/20 |
++| sparse | euler | 1.2606 ± 1.5660 | 12.8329 ± 21.5761 | 0.2911 ± 0.2066 | 20/20 |
++| wrap | lie4 | 0.0664 ± 0.0300 | 0.2844 ± 0.1735 | 0.2173 ± 0.1126 | 20/20 |
++| wrap | se3soft | 0.0664 ± 0.0300 | 0.2844 ± 0.1735 | 0.2579 ± 0.1251 | 20/20 |
++| wrap | euler | 0.0664 ± 0.0300 | 0.2844 ± 0.1735 | 0.1978 ± 0.1295 | 20/20 |
++| wrap-nognc | lie4 | 0.0664 ± 0.0300 | 0.2844 ± 0.1735 | 0.1028 ± 0.1151 | 20/20 |
++| wrap-nognc | se3soft | 0.0664 ± 0.0300 | 0.2844 ± 0.1735 | 0.1096 ± 0.0377 | 20/20 |
++| wrap-nognc | euler | 0.0664 ± 0.0300 | 0.2844 ± 0.1735 | 0.0733 ± 0.0228 | 20/20 |
++
+ ## Real data
+ 
+ | Dataset | Pipeline | Frames | ATE RMSE (m) | ATE max (m) |
+diff --git a/docs/scenarios.md b/docs/scenarios.md
+index 9d01e47..2084e97 100644
+--- a/docs/scenarios.md
++++ b/docs/scenarios.md
+@@ -60,7 +60,23 @@ Profile options away from the defaults: `sensors.lidar.enabled: true`.
+ | transitions | 1 |
+ | cross_floor_candidates | 0 |
+ 
+-Profile options away from the defaults: `sensors.camera.enabled: true`.
++### S04 - S03 with the floor gate disabled (negative control)
++
++| Metric | Value |
++| --- | --- |
++| floor_accuracy | 0.535144 |
++| floor_accuracy_all | 0.544892 |
++| ate_rmse_m | 1.46033 |
++| ate_worst_floor_m | 1.46033 |
++| map_coverage | 1 |
++| keyframes | 646 |
++| loops_accepted | 41 |
++| inter_session_loops | 0 |
++| collapse_rate | 0.853659 |
++| floor_height_err_m | 0 |
++| floors | 1 |
++| transitions | 1 |
++| cross_floor_candidates | 35 |
+ 
+ ### S05 - Two identical floors, elevator, camera + barometer
+ 
+diff --git a/docs/seeds_baseline.json b/docs/seeds_baseline.json
+index 03ac4c0..6fd951f 100644
+--- a/docs/seeds_baseline.json
++++ b/docs/seeds_baseline.json
+@@ -2,6 +2,7 @@
+   "S01": 1.0,
+   "S02": 1.0,
+   "S03": 1.0,
++  "S04": 1.0,
+   "S05": 1.0,
+   "S06": 1.0,
+   "S07": 0.65,
+diff --git a/docs/user/fusion.md b/docs/user/fusion.md
+index 399a488..480ab61 100644
+--- a/docs/user/fusion.md
++++ b/docs/user/fusion.md
+@@ -1,7 +1,7 @@
+ # Fusing floors, export, evaluation
+ 
+ ```bash
+-strataslam fuse <map_dir> [--anchors anchors.yaml] [--floor-height-prior 3.0]
++strataslam fuse <map_dir> [--formulation lie4|se3soft|euler] [--anchors anchors.yaml] [--floor-height-prior 3.0]
+ strataslam export <map_dir> [--format pcd|ply]       # default: pcd
+ strataslam export <map_dir> --format grid [--resolution 0.05] [--min-height 0.05] [--max-height 2.0]
+ strataslam eval <map_dir> --gt <ground_truth_dir> [--json]
+diff --git a/scripts/make_results.sh b/scripts/make_results.sh
+index f9bd6cc..3a6455f 100755
+--- a/scripts/make_results.sh
++++ b/scripts/make_results.sh
+@@ -12,7 +12,7 @@
+ set -euo pipefail
+ b="$1"; data="$2"; out="$3"; jobs="${4:-4}"
+ from="${STRATASLAM_RESULTS_FROM:-1}"
+-steps=",${STRATASLAM_RESULTS_STEPS:-1,2,3,4,5,6},"
++steps=",${STRATASLAM_RESULTS_STEPS:-1,2,3,4,5,6,7},"
+ step() { [ "$1" -ge "$from" ] && [[ "$steps" == *",$1,"* ]]; }
+ scen=()
+ if [ -n "${STRATASLAM_RESULTS_SCENARIOS:-}" ]; then scen=(--scenarios "$STRATASLAM_RESULTS_SCENARIOS"); fi
+@@ -22,8 +22,9 @@ out="$(cd "$out" && pwd)"  # absolute: the parts of a split run are copied from
+ sim="$b/strataslam_sim"; core="$b/strataslam_core"
+ # Every step below goes on past a failed run (`|| true`) so that one bad case does not lose the rest: a binary
+ # that cannot even start (a shared library not found) would then publish zero passes everywhere. Refuse up front.
+-[ "$steps" = ",none," ] || for t in "$sim/strataslam_scenario_tests" "$sim/strataslam_scenario_runner" "$sim/strataslam_benchmarks" \
+-         "$core/strataslam_tum_run" "$core/strataslam_kitti_run"; do
++[ "$steps" = ",none," ] || for t in "$sim/strataslam_scenario_tests" "$sim/strataslam_scenario_runner" "$sim/strataslam_fusion_ablation" \
++         "$sim/strataslam_fusion_ablation_synthetic" "$sim/strataslam_benchmarks" "$core/strataslam_tum_run" \
++         "$core/strataslam_kitti_run"; do
+   if [ ! -x "$t" ] || ldd "$t" | grep -q "not found"; then
+     echo "make_results: $t is missing or cannot load its libraries:" >&2; ldd "$t" 2>&1 | grep "not found" >&2
+     exit 1
+@@ -31,19 +32,19 @@ sim="$b/strataslam_sim"; core="$b/strataslam_core"
+ done
+ 
+ if step 1; then
+-echo "1/6 scenarios S01-S17, seed 42 (the CI seed)"
++echo "1/7 scenarios S01-S17, seed 42 (the CI seed)"
+ STRATASLAM_REPORT_DIR="$out/scenarios_seed42" "$sim/strataslam_scenario_tests" --gtest_filter='Scenario.S??_*-Scenario.S02_MapSurvivesDiskRoundTrip' \
+   > "$out/scenarios_seed42.log" 2>&1 || true
+ 
+ fi
+ if step 2; then
+-echo "2/6 scenarios S01-S17, seeds 1001-1020"
++echo "2/7 scenarios S01-S17, seeds 1001-1020"
+ python3 "$repo/scripts/run_seeds.py" --runner "$sim/strataslam_scenario_runner" --seeds 1001-1020 --jobs "$jobs" "${scen[@]}" \
+   --out "$out/seeds.jsonl" --table "$out/seeds.md" --write-baseline "$out/seeds_baseline.json" > "$out/seeds.log" || true
+ 
+ fi
+ if step 3; then
+-echo "3/6 camera noise: 1 px at 640x480 and at 320x240, seeds 1001-1005"
++echo "3/7 camera noise: 1 px at 640x480 and at 320x240, seeds 1001-1005"
+ python3 "$repo/scripts/run_seeds.py" --runner "$sim/strataslam_scenario_runner" --seeds 1001-1005 --jobs "$jobs" "${scen[@]}" \
+   --runner-args '--pixel-sigma 1 --image 640x480' --out "$out/noise_640.jsonl" --table "$out/noise_640.md" > "$out/noise_640.log" || true
+ python3 "$repo/scripts/run_seeds.py" --runner "$sim/strataslam_scenario_runner" --seeds 1001-1005 --jobs "$jobs" "${scen[@]}" \
+@@ -51,21 +52,30 @@ python3 "$repo/scripts/run_seeds.py" --runner "$sim/strataslam_scenario_runner"
+ 
+ fi
+ if step 4; then
+-echo "4/6 TUM RGB-D fr1/xyz and fr2/xyz (visual odometry)"
++echo "4/7 fusion ablation: S07 and S11 (seeds 2001-2020) and the synthetic cases (seeds 1-20)"
++python3 "$repo/strataslam_tools/bench/fusion_ablation.py" --tool "$sim/strataslam_fusion_ablation" --first-seed 2001 --seeds 20 --jobs "$jobs" \
++  --out "$out/ablation_scenarios.md" --json "$out/ablation_scenarios.jsonl" > "$out/ablation_scenarios.log" || true
++: > "$out/ablation_synthetic.jsonl"
++for c in wrap chain sparse wrap-nognc chain-nognc; do "$sim/strataslam_fusion_ablation_synthetic" "$c" 1 20 >> "$out/ablation_synthetic.jsonl"; done
++python3 "$repo/strataslam_tools/bench/fusion_ablation.py" --input "$out/ablation_synthetic.jsonl" --out "$out/ablation_synthetic.md" > /dev/null || true
++
++fi
++if step 5; then
++echo "5/7 TUM RGB-D fr1/xyz and fr2/xyz (visual odometry)"
+ : > "$out/tum.jsonl"
+ for s in rgbd_dataset_freiburg1_xyz rgbd_dataset_freiburg2_xyz; do
+   if [ -d "$data/$s" ]; then "$core/strataslam_tum_run" "$data/$s" "$out/$s.tum" | tail -1 >> "$out/tum.jsonl"; fi
+ done
+ 
+ fi
+-if step 5; then
+-echo "5/6 KITTI raw 2011_09_30_drive_0027 (full LiDAR pipeline)"
++if step 6; then
++echo "6/7 KITTI raw 2011_09_30_drive_0027 (full LiDAR pipeline)"
+ k="$data/2011_09_30/2011_09_30_drive_0027_sync"
+ if [ -d "$k" ]; then "$core/strataslam_kitti_run" "$k" "$data/2011_09_30" "$out/kitti_0027" 100000 1 | tail -1 > "$out/kitti.json"; fi
+ 
+ fi
+-if step 6; then
+-echo "6/6 benchmarks (spec 12.8)"
++if step 7; then
++echo "7/7 benchmarks (spec 12.8)"
+ "$sim/strataslam_benchmarks" --benchmark_format=json --benchmark_out="$out/benchmarks.json" > "$out/benchmarks.txt" 2>&1 || true
+ fi
+ 
+@@ -99,6 +109,8 @@ md = ["# Results", "", f"Generated by `scripts/make_results.sh` ({sys.argv[2]};
+       "## Scenarios S01-S17 over seeds 1001-1020", "", read("seeds.md"),
+       "## Camera noise: 1 px at 640x480 (seeds 1001-1005)", "", read("noise_640.md"),
+       "## Camera noise: 1 px at 320x240, twice the default angular noise (seeds 1001-1005)", "", read("noise_320.md"),
++      "## Fusion ablation on S07/S11 (seeds 2001-2020, same inputs per seed)", "", read("ablation_scenarios.md"),
++      "## Fusion ablation on synthetic floor graphs (seeds 1-20, ADR-0040)", "", read("ablation_synthetic.md"),
+       "## Real data", "", "| Dataset | Pipeline | Frames | ATE RMSE (m) | ATE max (m) |", "| --- | --- | --- | --- | --- |"]
+ for t in tum:
+     md.append(f"| TUM {Path(t['sequence']).name} | visual odometry | {t['frames']} | {t['ate_rmse']:.4f} | {t['ate_max']:.4f} |")
+diff --git a/scripts/run_seeds.py b/scripts/run_seeds.py
+index 363bda3..09f945e 100755
+--- a/scripts/run_seeds.py
++++ b/scripts/run_seeds.py
+@@ -27,8 +27,7 @@ from collections import defaultdict
+ from concurrent.futures import ThreadPoolExecutor
+ from pathlib import Path
+ 
+-# S04 is retired (it was a debug control); the numbers of the others are kept.
+-SCENARIOS = [f"S{i:02d}" for i in range(1, 18) if i != 4]
++SCENARIOS = [f"S{i:02d}" for i in range(1, 18)]
+ 
+ # Metrics the acceptance criteria use, and whether the worst case is the maximum (True) or minimum.
+ METRICS: dict[str, list[tuple[str, bool]]] = {
+@@ -36,6 +35,7 @@ METRICS: dict[str, list[tuple[str, bool]]] = {
+     "S02": [("ate_rmse_m", True), ("map_coverage", False), ("loops_accepted", False)],
+     "S03": [("collapse_rate", True), ("floor_height_err_m", True), ("ate_rmse_m", True), ("map_coverage", False), ("floors", True),
+             ("cross_floor_candidates", True)],
++    "S04": [("collapse_rate", False)],
+     "S05": [("floor_height_err_m", True), ("collapse_rate", True), ("floors", True)],
+     "S06": [("floor_height_err_m", True), ("floors", True)],
+     "S07": [("fused_trans_err_m", True), ("fused_rot_err_deg", True), ("without_anchors_trans_err_m", True),
+diff --git a/strataslam_core/CMakeLists.txt b/strataslam_core/CMakeLists.txt
+index ed20649..512af84 100644
+--- a/strataslam_core/CMakeLists.txt
++++ b/strataslam_core/CMakeLists.txt
+@@ -127,7 +127,7 @@ endforeach()
+ if(STRATASLAM_BUILD_TESTS)
+   include(CTest)  # enable_testing() plus the DartConfiguration that `colcon test` (ctest) looks for
+   find_package(GTest REQUIRED)
+-  add_executable(strataslam_core_tests test/config_test.cpp test/io_test.cpp test/pose4_test.cpp test/metrics_test.cpp test/lidar_test.cpp test/visual_test.cpp test/floor_manager_test.cpp test/h6_test.cpp test/colorize_test.cpp test/fusion_test.cpp test/backend_test.cpp test/stacking_test.cpp test/imu_mount_test.cpp test/floor_revisit_test.cpp test/elevator_ride_test.cpp test/turning_car_test.cpp test/image_io_test.cpp)
++  add_executable(strataslam_core_tests test/config_test.cpp test/io_test.cpp test/pose4_test.cpp test/metrics_test.cpp test/lidar_test.cpp test/visual_test.cpp test/floor_manager_test.cpp test/h6_test.cpp test/colorize_test.cpp test/fusion_test.cpp test/backend_test.cpp test/stacking_test.cpp test/imu_mount_test.cpp test/floor_revisit_test.cpp test/elevator_ride_test.cpp test/turning_car_test.cpp test/image_io_test.cpp test/ablation_factors_test.cpp)
+   target_link_libraries(strataslam_core_tests PRIVATE strataslam_core strataslam_image_io GTest::gtest_main)
+   target_compile_options(strataslam_core_tests PRIVATE -Wall -Wextra -Werror)
+   target_compile_definitions(strataslam_core_tests PRIVATE
+diff --git a/strataslam_core/include/strataslam/backend/backend.hpp b/strataslam_core/include/strataslam/backend/backend.hpp
+index 857bff3..e5f5f28 100644
+--- a/strataslam_core/include/strataslam/backend/backend.hpp
++++ b/strataslam_core/include/strataslam/backend/backend.hpp
+@@ -102,7 +102,7 @@ class Backend {
+   /// Read-only: every insertion goes through the backend, which applies the floor gate (audit
+   /// A4A5-05: a mutable FloorGraph& let a caller insert a keyframe of another floor and then close
+   /// a loop to it).
+-  const FloorGraph& floor(FloorId id) const { return *graphs_.at(id); }
++  const FloorGraph& floor(FloorId id) const { return *graphs_.at(graph_key(id)); }
+   /// Pose in the odometry frame of the (optimized) keyframe, or the recorded odometry for -1.
+   gtsam::Pose3 pose_odom(KeyframeId id) const;
+   const std::vector<AcceptedLoop>& loops() const { return loops_; }
+@@ -113,6 +113,7 @@ class Backend {
+   void optimize_all();
+ 
+  private:
++  FloorId graph_key(FloorId f) const { return cfg_.debug_disable_floor_gating ? 0 : f; }
+   void insert_into_graph(const KeyframeInput& kf, std::optional<KeyframeId> odom_from,
+                          const gtsam::Pose3& odom_rel, std::optional<KeyframeId> bridge_from);
+ 
+diff --git a/strataslam_core/include/strataslam/backend/floor_graph.hpp b/strataslam_core/include/strataslam/backend/floor_graph.hpp
+index f700e4a..cc94974 100644
+--- a/strataslam_core/include/strataslam/backend/floor_graph.hpp
++++ b/strataslam_core/include/strataslam/backend/floor_graph.hpp
+@@ -40,6 +40,14 @@ struct BackendConfig {
+   double plane_sigma = 0.01;           ///< m, planar mode: height of the base in the floor frame
+   double plane_attitude_sigma = 0.01;  ///< rad, planar mode: roll and pitch of the base
+   double mahalanobis_chi2 = 22.46;     ///< chi2(6 dof) at 0.999
++  /// Debug only, never exposed in the user YAML: removes the floor gate and the consistency
++  /// check so that the negative control (scenario S04) can demonstrate the collapse.
++  bool debug_disable_floor_gating = false;
++  /// Debug only, never exposed in the user YAML (a single map guarded by a metric height gate
++  /// instead of the partition, experiments/NOTES.md E1): > 0 refuses every loop candidate whose
++  /// keyframes' heights in the optimized map (with the rides the IMU or barometer measured)
++  /// differ by more than this many metres.
++  double debug_height_gate_m = 0.0;
+ };
+ 
+ /// Pose graph of one floor (submap): keyframe poses in the floor frame, iSAM2 incremental
+diff --git a/strataslam_core/include/strataslam/fusion/ablation_factors.hpp b/strataslam_core/include/strataslam/fusion/ablation_factors.hpp
+new file mode 100644
+index 0000000..1233fdf
+--- /dev/null
++++ b/strataslam_core/include/strataslam/fusion/ablation_factors.hpp
+@@ -0,0 +1,213 @@
++#pragma once
++
++// Factors of the two formulations the fusion ablation compares with Pose4 (spec 12.5): `se3soft`
++// (Pose3 with a soft roll/pitch prior) and `euler` (a plain (x, y, z, yaw) vector, no manifold).
++// Public so that their Jacobians are tested (ablation_factors_test) like the Pose4 ones.
++
++#include <gtsam/geometry/Pose3.h>
++#include <gtsam/nonlinear/NonlinearFactor.h>
++
++#include <cmath>
++#include <vector>
++
++#include "strataslam/common/gtsam_compat.hpp"
++#include "strataslam/geometry/pose4.hpp"
++
++namespace strataslam::ablation {
++
++/// Pose3 height difference (z of the translation), exact Jacobians.
++class Height3Factor : public gtsam::NoiseModelFactor2<gtsam::Pose3, gtsam::Pose3> {
++ public:
++  Height3Factor(gtsam::Key a, gtsam::Key b, double dz, const gtsam::SharedNoiseModel& m)
++      : gtsam::NoiseModelFactor2<gtsam::Pose3, gtsam::Pose3>(m, a, b), dz_(dz) {}
++  gtsam::Vector evaluateError(const gtsam::Pose3& Xa, const gtsam::Pose3& Xb, MaybeJacobian Ha = {},
++                              MaybeJacobian Hb = {}) const override {
++    if (Ha) {
++      *Ha = gtsam::Matrix::Zero(1, 6);
++      Ha->block<1, 3>(0, 3) = -Xa.rotation().matrix().row(2);
++    }
++    if (Hb) {
++      *Hb = gtsam::Matrix::Zero(1, 6);
++      Hb->block<1, 3>(0, 3) = Xb.rotation().matrix().row(2);
++    }
++    return (gtsam::Vector(1) << (Xb.z() - Xa.z()) - dz_).finished();
++  }
++
++ public:
++  gtsam::NonlinearFactor::shared_ptr clone() const override {
++    return gtsam::NonlinearFactor::shared_ptr(new Height3Factor(*this));
++  }
++
++ private:
++  double dz_;
++};
++
++/// Naive (x, y, z, yaw) relative-pose factor: no manifold, the angle difference is not wrapped.
++class EulerBetween : public gtsam::NoiseModelFactor2<gtsam::Vector4, gtsam::Vector4> {
++ public:
++  EulerBetween(gtsam::Key a, gtsam::Key b, const Pose4& z, const gtsam::SharedNoiseModel& m)
++      : gtsam::NoiseModelFactor2<gtsam::Vector4, gtsam::Vector4>(m, a, b), z_(z) {}
++  gtsam::Vector evaluateError(const gtsam::Vector4& va, const gtsam::Vector4& vb,
++                              MaybeJacobian Ha = {}, MaybeJacobian Hb = {}) const override {
++    const double c = std::cos(va(3)), s = std::sin(va(3));
++    const Eigen::Vector2d d(vb(0) - va(0), vb(1) - va(1));
++    const Eigen::Vector2d rel(c * d.x() + s * d.y(), -s * d.x() + c * d.y());  // R(-yaw_a) d
++    gtsam::Vector4 e;
++    e << rel.x() - z_.translation().x(), rel.y() - z_.translation().y(),
++        vb(2) - va(2) - z_.translation().z(), (vb(3) - va(3)) - z_.theta();
++    // Euler ordering is (x, y, z, yaw); the whitening model uses the same ordering.
++    if (Ha) {
++      gtsam::Matrix44 J = gtsam::Matrix44::Zero();
++      J(0, 0) = -c;
++      J(0, 1) = -s;
++      J(0, 3) = -s * d.x() + c * d.y();
++      J(1, 0) = s;
++      J(1, 1) = -c;
++      J(1, 3) = -c * d.x() - s * d.y();
++      J(2, 2) = -1;
++      J(3, 3) = -1;
++      *Ha = J;
++    }
++    if (Hb) {
++      gtsam::Matrix44 J = gtsam::Matrix44::Zero();
++      J(0, 0) = c;
++      J(0, 1) = s;
++      J(1, 0) = -s;
++      J(1, 1) = c;
++      J(2, 2) = 1;
++      J(3, 3) = 1;
++      *Hb = J;
++    }
++    return e;
++  }
++
++ public:
++  gtsam::NonlinearFactor::shared_ptr clone() const override {
++    return gtsam::NonlinearFactor::shared_ptr(new EulerBetween(*this));
++  }
++
++ private:
++  Pose4 z_;
++};
++
++class EulerHeight : public gtsam::NoiseModelFactor2<gtsam::Vector4, gtsam::Vector4> {
++ public:
++  EulerHeight(gtsam::Key a, gtsam::Key b, double dz, const gtsam::SharedNoiseModel& m)
++      : gtsam::NoiseModelFactor2<gtsam::Vector4, gtsam::Vector4>(m, a, b), dz_(dz) {}
++  gtsam::Vector evaluateError(const gtsam::Vector4& va, const gtsam::Vector4& vb,
++                              MaybeJacobian Ha = {}, MaybeJacobian Hb = {}) const override {
++    if (Ha) {
++      *Ha = gtsam::Matrix::Zero(1, 4);
++      (*Ha)(0, 2) = -1;
++    }
++    if (Hb) {
++      *Hb = gtsam::Matrix::Zero(1, 4);
++      (*Hb)(0, 2) = 1;
++    }
++    return (gtsam::Vector(1) << vb(2) - va(2) - dz_).finished();
++  }
++
++ public:
++  gtsam::NonlinearFactor::shared_ptr clone() const override {
++    return gtsam::NonlinearFactor::shared_ptr(new EulerHeight(*this));
++  }
++
++ private:
++  double dz_;
++};
++
++/// Anchor point correspondences between two floors for `se3soft`: the same residual as the Pose4
++/// AnchorFactor (X_a * p_a - X_b * p_b, horizontal only unless `use_z`, sigma sqrt(2) * marking
++/// error), on Pose3 variables. Before 2026-11-04 the other formulations got the anchors as one
++/// pre-aligned pose with a heuristic yaw covariance, so the ablation compared how the anchors
++/// entered, not the formulations (audit AUD-016, ADR-0049).
++class Anchor3Factor : public gtsam::NoiseModelFactor2<gtsam::Pose3, gtsam::Pose3> {
++ public:
++  Anchor3Factor(gtsam::Key a, gtsam::Key b, std::vector<Eigen::Vector3d> pts_a,
++                std::vector<Eigen::Vector3d> pts_b, bool use_z, double sigma)
++      : gtsam::NoiseModelFactor2<gtsam::Pose3, gtsam::Pose3>(
++            gtsam::noiseModel::Isotropic::Sigma(static_cast<size_t>((use_z ? 3 : 2) * pts_a.size()),
++                                                std::sqrt(2.0) * sigma),
++            a, b),
++        pa_(std::move(pts_a)),
++        pb_(std::move(pts_b)),
++        use_z_(use_z) {}
++  gtsam::Vector evaluateError(const gtsam::Pose3& Xa, const gtsam::Pose3& Xb, MaybeJacobian Ha = {},
++                              MaybeJacobian Hb = {}) const override {
++    const Eigen::Index d = use_z_ ? 3 : 2;
++    const auto n = static_cast<Eigen::Index>(pa_.size());
++    gtsam::Vector e(d * n);
++    if (Ha) *Ha = gtsam::Matrix::Zero(d * n, 6);
++    if (Hb) *Hb = gtsam::Matrix::Zero(d * n, 6);
++    for (Eigen::Index i = 0; i < n; ++i) {
++      gtsam::Matrix36 Ja, Jb;
++      const gtsam::Point3 wa = Xa.transformFrom(pa_[static_cast<size_t>(i)], Ha ? &Ja : nullptr);
++      const gtsam::Point3 wb = Xb.transformFrom(pb_[static_cast<size_t>(i)], Hb ? &Jb : nullptr);
++      e.segment(d * i, d) = (wa - wb).head(d);
++      if (Ha) Ha->block(d * i, 0, d, 6) = Ja.topRows(d);
++      if (Hb) Hb->block(d * i, 0, d, 6) = -Jb.topRows(d);
++    }
++    return e;
++  }
++  gtsam::NonlinearFactor::shared_ptr clone() const override {
++    return gtsam::NonlinearFactor::shared_ptr(new Anchor3Factor(*this));
++  }
++
++ private:
++  std::vector<Eigen::Vector3d> pa_, pb_;
++  bool use_z_;
++};
++
++/// The same anchor residual for `euler`, on (x, y, z, yaw) vectors: a point maps to (R(yaw) p_xy +
++/// t_xy, p_z + z).
++class EulerAnchorFactor : public gtsam::NoiseModelFactor2<gtsam::Vector4, gtsam::Vector4> {
++ public:
++  EulerAnchorFactor(gtsam::Key a, gtsam::Key b, std::vector<Eigen::Vector3d> pts_a,
++                    std::vector<Eigen::Vector3d> pts_b, bool use_z, double sigma)
++      : gtsam::NoiseModelFactor2<gtsam::Vector4, gtsam::Vector4>(
++            gtsam::noiseModel::Isotropic::Sigma(static_cast<size_t>((use_z ? 3 : 2) * pts_a.size()),
++                                                std::sqrt(2.0) * sigma),
++            a, b),
++        pa_(std::move(pts_a)),
++        pb_(std::move(pts_b)),
++        use_z_(use_z) {}
++  gtsam::Vector evaluateError(const gtsam::Vector4& va, const gtsam::Vector4& vb,
++                              MaybeJacobian Ha = {}, MaybeJacobian Hb = {}) const override {
++    const Eigen::Index d = use_z_ ? 3 : 2;
++    const auto n = static_cast<Eigen::Index>(pa_.size());
++    gtsam::Vector e(d * n);
++    if (Ha) *Ha = gtsam::Matrix::Zero(d * n, 4);
++    if (Hb) *Hb = gtsam::Matrix::Zero(d * n, 4);
++    for (Eigen::Index i = 0; i < n; ++i) {
++      Eigen::Matrix<double, 3, 4> Ja, Jb;
++      const Eigen::Vector3d wa = act(va, pa_[static_cast<size_t>(i)], &Ja),
++                            wb = act(vb, pb_[static_cast<size_t>(i)], &Jb);
++      e.segment(d * i, d) = (wa - wb).head(d);
++      if (Ha) Ha->block(d * i, 0, d, 4) = Ja.topRows(d);
++      if (Hb) Hb->block(d * i, 0, d, 4) = -Jb.topRows(d);
++    }
++    return e;
++  }
++  gtsam::NonlinearFactor::shared_ptr clone() const override {
++    return gtsam::NonlinearFactor::shared_ptr(new EulerAnchorFactor(*this));
++  }
++
++ private:
++  static Eigen::Vector3d act(const gtsam::Vector4& v, const Eigen::Vector3d& p,
++                             Eigen::Matrix<double, 3, 4>* J) {
++    const double c = std::cos(v(3)), s = std::sin(v(3));
++    if (J) {
++      J->setZero();
++      (*J)(0, 0) = 1;
++      (*J)(1, 1) = 1;
++      (*J)(2, 2) = 1;
++      (*J)(0, 3) = -s * p.x() - c * p.y();
++      (*J)(1, 3) = c * p.x() - s * p.y();
++    }
++    return {c * p.x() - s * p.y() + v(0), s * p.x() + c * p.y() + v(1), p.z() + v(2)};
++  }
++  std::vector<Eigen::Vector3d> pa_, pb_;
++  bool use_z_;
++};
++
++}  // namespace strataslam::ablation
+diff --git a/strataslam_core/include/strataslam/fusion/fusion.hpp b/strataslam_core/include/strataslam/fusion/fusion.hpp
+index 8b9c194..677078b 100644
+--- a/strataslam_core/include/strataslam/fusion/fusion.hpp
++++ b/strataslam_core/include/strataslam/fusion/fusion.hpp
+@@ -13,6 +13,14 @@
+ 
+ namespace strataslam {
+ 
++enum class Formulation {
++  Lie4,     ///< one Pose4 = SE(2)xR node per floor (the method of the paper)
++  Se3Soft,  ///< Pose3 nodes with a soft roll/pitch prior (ablation)
++  Euler,    ///< (x, y, z, yaw) with direct addition, no angle-wrap handling (ablation)
++};
++const char* to_string(Formulation f);
++bool parse_formulation(const std::string& name, Formulation* out);
++
+ /// The same structural points seen from several floors (elevator door frame, shaft corners) or
+ /// points marked by the user. `points[floor]` lists them in that floor's frame; entry i of every
+ /// floor is the same physical point.
+@@ -51,6 +59,7 @@ struct LevelCandidate {
+ };
+ 
+ struct FusionOptions {
++  Formulation formulation = Formulation::Lie4;
+   std::optional<double> floor_height_prior;
+   /// m. The prior is the user's statement that floors are about this far apart. 0.10 m lets it
+   /// correct the height bias of a LiDAR climbing a stairwell (~0.2 m) while a barometer (0.05 m) or
+@@ -89,6 +98,7 @@ struct ConstraintReport {
+ };
+ 
+ struct FusionResult {
++  Formulation formulation = Formulation::Lie4;
+   std::map<FloorId, Pose4> floor_to_map;  ///< T_map_floor, floor 0 = identity
+   std::map<FloorId, Eigen::Matrix4d>
+       covariance;  ///< marginal covariance in the Pose4 tangent space (phi, rho)
+@@ -98,8 +108,9 @@ struct FusionResult {
+   bool converged = false;
+   int iterations =
+       0;  ///< Levenberg-Marquardt iterations; -1 with GNC, whose inner iterations are not exposed
+-  double seconds = 0;           ///< the whole of fuse(), structural stacking included
+-  double optimize_seconds = 0;  ///< graph construction and optimization only
++  double seconds = 0;  ///< the whole of fuse(), structural stacking included
++  double optimize_seconds =
++      0;  ///< graph construction and optimization only: what differs between formulations
+   double final_error = 0;
+   bool finite() const;
+   std::string report_yaml() const;
+diff --git a/strataslam_core/include/strataslam/pipeline/slam_system.hpp b/strataslam_core/include/strataslam/pipeline/slam_system.hpp
+index 61da2b4..245c5a1 100644
+--- a/strataslam_core/include/strataslam/pipeline/slam_system.hpp
++++ b/strataslam_core/include/strataslam/pipeline/slam_system.hpp
+@@ -52,6 +52,10 @@ struct SystemTuning {
+   int loop_cooldown_keyframes = 8;
+   /// Neighbours merged on each side of the candidate.
+   int loop_submap_radius = 2;
++  /// Debug only, never in the profile: metres of height added to the odometry per metre walked
++  /// horizontally (a vertical drift injected to evaluate the floor handling,
++  /// experiments/NOTES.md E2).
++  double debug_vertical_drift = 0.0;
+ };
+ 
+ struct KeyframeInfo {
+diff --git a/strataslam_core/include/strataslam/place_recognition/bow.hpp b/strataslam_core/include/strataslam/place_recognition/bow.hpp
+index b650f8e..8a81354 100644
+--- a/strataslam_core/include/strataslam/place_recognition/bow.hpp
++++ b/strataslam_core/include/strataslam/place_recognition/bow.hpp
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include <functional>
+ #include <memory>
+ #include <string>
+ #include <utility>
+@@ -68,9 +69,11 @@ class BowDatabase {
+     double score;
+   };
+   /// Best candidates by score. Entries of the same session within `exclude_recent_s` seconds of the
+-  /// query are skipped; entries of other sessions are always eligible.
++  /// query are skipped; entries of other sessions are always eligible. `accept`, when given, drops
++  /// entries before the `max_results` cut (a debug height gate filters there, not after it).
+   std::vector<Candidate> query(const BowVector& q, SessionId session, Timestamp stamp,
+-                               double exclude_recent_s, double min_score, size_t max_results) const;
++                               double exclude_recent_s, double min_score, size_t max_results,
++                               const std::function<bool(KeyframeId)>& accept = {}) const;
+   size_t size() const { return entries_.size(); }
+ 
+  private:
+diff --git a/strataslam_core/include/strataslam/place_recognition/scan_context.hpp b/strataslam_core/include/strataslam/place_recognition/scan_context.hpp
+index f2a64b9..80b2112 100644
+--- a/strataslam_core/include/strataslam/place_recognition/scan_context.hpp
++++ b/strataslam_core/include/strataslam/place_recognition/scan_context.hpp
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include <Eigen/Core>
++#include <functional>
+ #include <vector>
+ 
+ #include "strataslam/common/types.hpp"
+@@ -51,8 +52,10 @@ class ScanContextDatabase {
+     ScanContextMatch match;
+   };
+   /// Best candidates (distance below threshold), ranked by distance. The `exclude_recent`
+-  /// most recent entries are skipped.
+-  std::vector<Candidate> query(const ScanContext& sc) const;
++  /// most recent entries are skipped. `accept`, when given, drops entries before the ring-key
++  /// shortlist (a debug height gate filters there, not after it).
++  std::vector<Candidate> query(const ScanContext& sc,
++                               const std::function<bool(KeyframeId)>& accept = {}) const;
+ 
+   static LidarPayload to_payload(const ScanContext& sc, uint32_t num_points, float max_range);
+   static ScanContext from_payload(const LidarPayload& p);
+diff --git a/strataslam_core/src/backend.cpp b/strataslam_core/src/backend.cpp
+index e742e1d..c7f11e8 100644
+--- a/strataslam_core/src/backend.cpp
++++ b/strataslam_core/src/backend.cpp
+@@ -25,10 +25,17 @@ Result<void> Backend::add_keyframe(const KeyframeInput& kf, std::optional<Keyfra
+                                    const gtsam::Pose3& odom_rel,
+                                    std::optional<KeyframeId> bridge_from) {
+   if (registry_.count(kf.id)) return Error{"duplicate keyframe id"};
++  // The debug control's single graph chains every keyframe: one that no odometry or bridge links (a
++  // new session, a frontend restarted by a ride) gets a weak bridge to the keyframe before it, as
++  // the partition gives a session it resolves. Unlinked, it started an island held by a weak prior
++  // only, whose heights (a ride's included) the optimization was free to lose.
++  if (cfg_.debug_disable_floor_gating && !odom_from && !bridge_from && !order_.empty())
++    bridge_from = order_.back();
+   registry_[kf.id] = kf;
+   order_.push_back(kf.id);
+-  // Transition keyframes are recorded but join no graph.
+-  if (kf.floor < 0) return {};
++  // Transition keyframes are recorded but join no graph - except in the debug control mode, which
++  // emulates a system without floor-gated submaps (one graph, odometry chained through everything).
++  if (kf.floor < 0 && !cfg_.debug_disable_floor_gating) return {};
+   insert_into_graph(kf, odom_from, odom_rel, bridge_from);
+   return {};
+ }
+@@ -36,7 +43,7 @@ Result<void> Backend::add_keyframe(const KeyframeInput& kf, std::optional<Keyfra
+ void Backend::insert_into_graph(const KeyframeInput& kf, std::optional<KeyframeId> odom_from,
+                                 const gtsam::Pose3& odom_rel,
+                                 std::optional<KeyframeId> bridge_from) {
+-  const FloorId g = kf.floor;
++  const FloorId g = graph_key(kf.floor);
+   const gtsam::Pose3 T_odom_base = corrected(kf.session, kf.T_odom_base);
+   auto it = graphs_.find(g);
+   if (it == graphs_.end()) {
+@@ -123,6 +130,9 @@ Result<void> Backend::promote_to_floor(const std::vector<KeyframeId>& ids, Floor
+     if (it == registry_.end()) return Error{"promote_to_floor: unknown keyframe"};
+     if (it->second.floor >= 0) return Error{"promote_to_floor: keyframe already has a floor"};
+     it->second.floor = floor;
++    // The debug control mode put every keyframe in its single graph when it was added: inserting
++    // it again aborted the run (gtsam::ValuesKeyAlreadyExists) whenever a session was resolved.
++    if (cfg_.debug_disable_floor_gating) continue;
+     gtsam::Pose3 rel;
+     std::optional<KeyframeId> odom_from, link = prev ? std::nullopt : bridge;
+     if (!prev && bridge && bridge_is_odometry && registry_.count(*bridge) &&
+@@ -150,6 +160,8 @@ Result<void> Backend::promote_to_floor(const std::vector<KeyframeId>& ids, Floor
+ Result<void> Backend::promote_transit_before(const std::vector<KeyframeId>& ids, FloorId floor,
+                                              KeyframeId next) {
+   if (floor < 0) return Error{"cannot promote keyframes to an unassigned floor"};
++  if (cfg_.debug_disable_floor_gating)
++    return {};  // that control mode already put them in its single graph
+   if (!registry_.count(next) || registry_.at(next).floor != floor)
+     return Error{"promote_transit_before: the next keyframe is not on the floor"};
+   KeyframeId nxt = next;
+@@ -167,14 +179,14 @@ Result<void> Backend::promote_transit_before(const std::vector<KeyframeId>& ids,
+                         nxt);  // a frontend restart in between: weak link only
+     nxt = *it_id;
+   }
+-  graphs_.at(floor)->sort_by_stamp();
++  graphs_.at(graph_key(floor))->sort_by_stamp();
+   return {};
+ }
+ 
+ void Backend::add_gravity(KeyframeId id, const Eigen::Vector3d& up_body, double sigma_rad) {
+   const FloorId f = floor_of(id);
+   if (f < 0) return;
+-  graphs_.at(f)->add_gravity(id, up_body, sigma_rad);
++  graphs_.at(graph_key(f))->add_gravity(id, up_body, sigma_rad);
+ }
+ 
+ void Backend::correct_session(SessionId session, const gtsam::Pose3& T_odom_session) {
+@@ -192,12 +204,13 @@ void Backend::level_floor_session(FloorId floor, SessionId session, double dz) {
+ 
+ std::optional<double> Backend::floor_height(FloorId floor, SessionId session,
+                                             const gtsam::Pose3& T_odom_base) const {
+-  const auto it = graphs_.find(floor);
++  const auto it = graphs_.find(graph_key(floor));
+   if (it == graphs_.end()) return std::nullopt;
+   return it->second->T_odom_floor().between(corrected(session, T_odom_base)).z();
+ }
+ 
+ Result<void> Backend::verify_loop_allowed(KeyframeId a, KeyframeId b) const {
++  if (cfg_.debug_disable_floor_gating) return {};
+   const FloorId fa = floor_of(a), fb = floor_of(b);
+   if (fa < 0 || fb < 0) return Error{"loop closure rejected: keyframe without an assigned floor"};
+   if (fa != fb) return Error{"loop closure rejected: keyframes belong to different floors"};
+@@ -210,8 +223,9 @@ Result<void> Backend::add_loop(KeyframeId from, KeyframeId to, const gtsam::Pose
+   if (auto allowed = verify_loop_allowed(from, to); !allowed) return allowed;
+   const FloorId fa = floor_of(from), fb = floor_of(to);
+   // Layer 3 lives in FloorGraph::add_loop: the graph of `from` refuses a node it does not hold.
+-  FloorGraph& g = *graphs_.at(fa);
+-  auto r = g.add_loop(from, to, T_from_to, /*check_consistency=*/true);
++  // With the debug flag every floor shares one graph, which is how the negative control passes it.
++  FloorGraph& g = *graphs_.at(graph_key(fa));
++  auto r = g.add_loop(from, to, T_from_to, /*check_consistency=*/!cfg_.debug_disable_floor_gating);
+   if (!r) return r;
+   loops_.push_back({from, to, fa, fb});
+   return {};
+@@ -220,7 +234,7 @@ Result<void> Backend::add_loop(KeyframeId from, KeyframeId to, const gtsam::Pose
+ gtsam::Pose3 Backend::pose_odom(KeyframeId id) const {
+   const KeyframeInput& kf = registry_.at(id);
+   if (kf.floor < 0) return kf.T_odom_base;
+-  const FloorGraph& g = *graphs_.at(kf.floor);
++  const FloorGraph& g = *graphs_.at(graph_key(kf.floor));
+   return g.T_odom_floor() * g.pose(id);
+ }
+ 
+diff --git a/strataslam_core/src/bow.cpp b/strataslam_core/src/bow.cpp
+index 3d9a068..55efcf3 100644
+--- a/strataslam_core/src/bow.cpp
++++ b/strataslam_core/src/bow.cpp
+@@ -243,9 +243,9 @@ void BowDatabase::add(KeyframeId id, SessionId session, Timestamp stamp, const B
+   for (const auto& [w, weight] : vec) inverted_[w].push_back({idx, weight});
+ }
+ 
+-std::vector<BowDatabase::Candidate> BowDatabase::query(const BowVector& q, SessionId session,
+-                                                       Timestamp stamp, double exclude_recent_s,
+-                                                       double min_score, size_t max_results) const {
++std::vector<BowDatabase::Candidate> BowDatabase::query(
++    const BowVector& q, SessionId session, Timestamp stamp, double exclude_recent_s,
++    double min_score, size_t max_results, const std::function<bool(KeyframeId)>& accept) const {
+   std::unordered_map<uint32_t, double> acc;
+   for (const auto& [w, weight] : q) {
+     if (w >= inverted_.size()) continue;
+@@ -255,6 +255,7 @@ std::vector<BowDatabase::Candidate> BowDatabase::query(const BowVector& q, Sessi
+   for (const auto& [idx, s] : acc) {
+     const Entry& e = entries_[idx];
+     if (e.session == session && (stamp - e.stamp) * 1e-9 < exclude_recent_s) continue;
++    if (accept && !accept(e.id)) continue;
+     if (s >= min_score) out.push_back({e.id, s});
+   }
+   std::sort(out.begin(), out.end(),
+diff --git a/strataslam_core/src/fusion.cpp b/strataslam_core/src/fusion.cpp
+index 785f3ec..4605b23 100644
+--- a/strataslam_core/src/fusion.cpp
++++ b/strataslam_core/src/fusion.cpp
+@@ -2,9 +2,11 @@
+ 
+ #include <gtsam/inference/Symbol.h>
+ #include <gtsam/linear/NoiseModel.h>
++#include <gtsam/navigation/AttitudeFactor.h>
+ #include <gtsam/nonlinear/GncOptimizer.h>
+ #include <gtsam/nonlinear/LevenbergMarquardtOptimizer.h>
+ #include <gtsam/nonlinear/Marginals.h>
++#include <gtsam/slam/BetweenFactor.h>
+ #include <gtsam/slam/PriorFactor.h>
+ #include <yaml-cpp/yaml.h>
+ 
+@@ -17,11 +19,33 @@
+ #include <set>
+ #include <sstream>
+ 
++#include "strataslam/fusion/ablation_factors.hpp"
+ #include "strataslam/fusion/factors4.hpp"
+ #include "strataslam/fusion/registration4.hpp"
+ 
+ namespace strataslam {
+ 
++const char* to_string(Formulation f) {
++  switch (f) {
++    case Formulation::Lie4:
++      return "lie4";
++    case Formulation::Se3Soft:
++      return "se3soft";
++    case Formulation::Euler:
++      return "euler";
++  }
++  return "lie4";
++}
++bool parse_formulation(const std::string& n, Formulation* out) {
++  for (Formulation f : {Formulation::Lie4, Formulation::Se3Soft, Formulation::Euler}) {
++    if (n == to_string(f)) {
++      *out = f;
++      return true;
++    }
++  }
++  return false;
++}
++
+ Pose4 keyframe_pose4(const KeyframeRecord& k) {
+   const Eigen::Matrix3d R = k.q.toRotationMatrix();
+   return Pose4(std::atan2(R(1, 0), R(0, 0)), k.t);
+@@ -83,6 +107,21 @@ gtsam::SharedNoiseModel model_from_cov(const Eigen::Matrix4d& cov) {
+   return gtsam::noiseModel::Gaussian::Covariance(cov);
+ }
+ 
++Eigen::Matrix4d reorder_cov_euler(const Eigen::Matrix4d& c4) {
++  // Pose4 tangent (phi, rho_x, rho_y, rho_z) -> Euler ordering (x, y, z, yaw).
++  Eigen::Matrix4d P = Eigen::Matrix4d::Zero();
++  P(0, 1) = 1;
++  P(1, 2) = 1;
++  P(2, 3) = 1;
++  P(3, 0) = 1;
++  return P * c4 * P.transpose();
++}
++
++Pose4 pose4_from_pose3(const gtsam::Pose3& p) {
++  const auto R = p.rotation().matrix();
++  return Pose4(std::atan2(R(1, 0), R(0, 0)), p.translation());
++}
++
+ }  // namespace
+ 
+ bool FusionResult::finite() const {
+@@ -111,7 +150,7 @@ struct FusionContext {
+   std::map<FloorId, Eigen::Vector2d> init_var;
+ };
+ 
+-/// The factor graph over the floors' Pose4 nodes.
++/// The factor graph of the chosen formulation.
+ struct FusionGraph {
+   gtsam::NonlinearFactorGraph graph;
+   gtsam::Values values;
+@@ -497,8 +536,9 @@ void add_stacking_constraints(FusionContext& c) {
+     }
+ }
+ 
+-/// 3. The factor graph over the constraints.
++/// 3. The factor graph of `c.opt.formulation` over the constraints.
+ FusionGraph build_graph(FusionContext& c) {
++  const FusionOptions& opt = c.opt;
+   const std::vector<FloorId>& floors = c.floors;
+   std::vector<Constraint>& cons = c.cons;
+   std::map<FloorId, Pose4>& init = c.init;
+@@ -508,30 +548,79 @@ FusionGraph build_graph(FusionContext& c) {
+   gtsam::Values& values = g.values;
+   std::vector<size_t>& known_inliers = g.known_inliers;
+   std::vector<int>& factor_of_constraint = g.factor_of_constraint;
+-
+-  for (FloorId f : floors) values.insert(key_of(f), init[f]);
+-  known_inliers.push_back(graph.size());
+-  graph.add(gtsam::PriorFactor<Pose4>(key_of(root), Pose4(),
+-                                      gtsam::noiseModel::Isotropic::Sigma(4, 1e-6)));
++  const Formulation form = opt.formulation;
++
++  const auto tight = [](size_t d) { return gtsam::noiseModel::Isotropic::Sigma(d, 1e-6); };
++  if (form == Formulation::Lie4) {
++    for (FloorId f : floors) values.insert(key_of(f), init[f]);
++    known_inliers.push_back(graph.size());
++    graph.add(gtsam::PriorFactor<Pose4>(key_of(root), Pose4(), tight(4)));
++  } else if (form == Formulation::Se3Soft) {
++    for (FloorId f : floors)
++      values.insert(key_of(f),
++                    gtsam::Pose3(gtsam::Rot3::Yaw(init[f].theta()), init[f].translation()));
++    known_inliers.push_back(graph.size());
++    graph.add(gtsam::PriorFactor<gtsam::Pose3>(key_of(root), gtsam::Pose3(), tight(6)));
++    for (FloorId f : floors) {  // soft roll/pitch prior: the body z axis stays vertical
++      known_inliers.push_back(graph.size());
++      graph.add(gtsam::Pose3AttitudeFactor(key_of(f), gtsam::Unit3(0, 0, 1),
++                                           gtsam::noiseModel::Isotropic::Sigma(2, 0.01),
++                                           gtsam::Unit3(0, 0, 1)));
++    }
++  } else {
++    for (FloorId f : floors)
++      values.insert(key_of(f), gtsam::Vector4(init[f].translation().x(), init[f].translation().y(),
++                                              init[f].translation().z(), init[f].theta()));
++    known_inliers.push_back(graph.size());
++    graph.add(gtsam::PriorFactor<gtsam::Vector4>(key_of(root), gtsam::Vector4::Zero(), tight(4)));
++  }
+ 
+   for (const auto& c : cons) {
+     factor_of_constraint.push_back(static_cast<int>(graph.size()));
+     if (c.kind == Constraint::Kind::BaroHeight || c.kind == Constraint::Kind::FloorHeightPrior) {
+       const auto m = gtsam::noiseModel::Isotropic::Sigma(1, c.sigma);
+-      if (c.kind == Constraint::Kind::BaroHeight)
+-        graph.add(BaroHeightFactor(key_of(c.a), key_of(c.b), c.dz, m));
+-      else
+-        graph.add(FloorHeightPrior(key_of(c.a), key_of(c.b), c.dz, m));
++      if (form == Formulation::Lie4) {
++        if (c.kind == Constraint::Kind::BaroHeight)
++          graph.add(BaroHeightFactor(key_of(c.a), key_of(c.b), c.dz, m));
++        else
++          graph.add(FloorHeightPrior(key_of(c.a), key_of(c.b), c.dz, m));
++      } else if (form == Formulation::Se3Soft) {
++        graph.add(ablation::Height3Factor(key_of(c.a), key_of(c.b), c.dz, m));
++      } else {
++        graph.add(ablation::EulerHeight(key_of(c.a), key_of(c.b), c.dz, m));
++      }
+       continue;
+     }
+-    if (c.kind == Constraint::Kind::Anchor) {
+-      // Point correspondences enter directly; the height of a replicated structure is not
+-      // compared.
+-      graph.add(AnchorFactor(key_of(c.a), key_of(c.b), c.pa, c.pb, c.use_z, c.anchor_sigma));
+-    } else if (c.kind == Constraint::Kind::Match) {
+-      graph.add(CrossFloorMatchFactor(key_of(c.a), key_of(c.b), c.z, model_from_cov(c.cov)));
++    if (form == Formulation::Lie4) {
++      if (c.kind == Constraint::Kind::Anchor) {
++        // Point correspondences enter directly; the height of a replicated structure is not
++        // compared.
++        graph.add(AnchorFactor(key_of(c.a), key_of(c.b), c.pa, c.pb, c.use_z, c.anchor_sigma));
++      } else if (c.kind == Constraint::Kind::Match) {
++        graph.add(CrossFloorMatchFactor(key_of(c.a), key_of(c.b), c.z, model_from_cov(c.cov)));
++      } else {
++        graph.add(TransitionFactor(key_of(c.a), key_of(c.b), c.z, model_from_cov(c.cov)));
++      }
++    } else if (c.kind == Constraint::Kind::Anchor) {
++      // The anchors' point correspondences, as for Pose4: every formulation gets the same
++      // information (ADR-0049).
++      if (form == Formulation::Se3Soft)
++        graph.add(
++            ablation::Anchor3Factor(key_of(c.a), key_of(c.b), c.pa, c.pb, c.use_z, c.anchor_sigma));
++      else
++        graph.add(ablation::EulerAnchorFactor(key_of(c.a), key_of(c.b), c.pa, c.pb, c.use_z,
++                                              c.anchor_sigma));
++    } else if (form == Formulation::Se3Soft) {
++      gtsam::Vector6 s;
++      s << 0.01, 0.01, std::sqrt(c.cov(0, 0)), std::sqrt(c.cov(1, 1)), std::sqrt(c.cov(2, 2)),
++          std::sqrt(c.cov(3, 3));  // roll, pitch, yaw, x, y, z
++      graph.add(gtsam::BetweenFactor<gtsam::Pose3>(
++          key_of(c.a), key_of(c.b), gtsam::Pose3(gtsam::Rot3::Yaw(c.z.theta()), c.z.translation()),
++          gtsam::noiseModel::Diagonal::Sigmas(s)));
+     } else {
+-      graph.add(TransitionFactor(key_of(c.a), key_of(c.b), c.z, model_from_cov(c.cov)));
++      graph.add(ablation::EulerBetween(
++          key_of(c.a), key_of(c.b), c.z,
++          gtsam::noiseModel::Gaussian::Covariance(reorder_cov_euler(c.cov))));
+     }
+   }
+ 
+@@ -586,13 +675,24 @@ Result<std::pair<gtsam::Values, gtsam::Vector>> optimize_graph(FusionContext& c,
+ /// 5. Poses, constraint report and marginal covariances into `c.res`.
+ void collect_results(FusionContext& c, const FusionGraph& g, const gtsam::Values& result,
+                      const gtsam::Vector& weights) {
++  const FusionOptions& opt = c.opt;
+   FusionResult& res = c.res;
+   const std::vector<FloorId>& floors = c.floors;
+   std::vector<Constraint>& cons = c.cons;
+   const FloorId root = c.root;
+   const gtsam::NonlinearFactorGraph& graph = g.graph;
+   const std::vector<int>& factor_of_constraint = g.factor_of_constraint;
+-  for (FloorId f : floors) res.floor_to_map[f] = result.at<Pose4>(key_of(f));
++  const Formulation form = opt.formulation;
++  for (FloorId f : floors) {
++    if (form == Formulation::Lie4)
++      res.floor_to_map[f] = result.at<Pose4>(key_of(f));
++    else if (form == Formulation::Se3Soft)
++      res.floor_to_map[f] = pose4_from_pose3(result.at<gtsam::Pose3>(key_of(f)));
++    else {
++      const gtsam::Vector4 v = result.at<gtsam::Vector4>(key_of(f));
++      res.floor_to_map[f] = Pose4(v(3), Eigen::Vector3d(v(0), v(1), v(2)));
++    }
++  }
+   for (size_t i = 0; i < cons.size(); ++i) {
+     ConstraintReport r;
+     r.kind = kind_name(cons[i].kind);
+@@ -611,7 +711,19 @@ void collect_results(FusionContext& c, const FusionGraph& g, const gtsam::Values
+   try {
+     gtsam::Marginals marg(graph, result);
+     for (FloorId f : floors) {
+-      const Eigen::Matrix4d c4 = marg.marginalCovariance(key_of(f));
++      const gtsam::Matrix C = marg.marginalCovariance(key_of(f));
++      Eigen::Matrix4d c4 = Eigen::Matrix4d::Zero();
++      if (form == Formulation::Lie4)
++        c4 = C;
++      else if (form == Formulation::Se3Soft) {  // (rx, ry, rz, x, y, z) -> (yaw, x, y, z)
++        const int idx[4] = {2, 3, 4, 5};
++        for (int i = 0; i < 4; ++i)
++          for (int j = 0; j < 4; ++j) c4(i, j) = C(idx[i], idx[j]);
++      } else {  // (x, y, z, yaw) -> (yaw, x, y, z)
++        const int idx[4] = {3, 0, 1, 2};
++        for (int i = 0; i < 4; ++i)
++          for (int j = 0; j < 4; ++j) c4(i, j) = C(idx[i], idx[j]);
++      }
+       res.covariance[f] = c4;
+       if (f != root && std::sqrt(std::max(0.0, c4(0, 0))) > 0.2) {
+         res.warnings.push_back("floor " + std::to_string(f) +
+@@ -650,6 +762,7 @@ std::optional<LevelCandidate> same_level_candidate(FloorId a, const PointCloud&
+ Result<FusionResult> fuse(const MapData& map, const FusionOptions& opt) {
+   const auto t0 = std::chrono::steady_clock::now();
+   FusionResult res;
++  res.formulation = opt.formulation;
+   if (map.floors.empty()) return Error{"the map has no floors"};
+   FusionContext c{map, opt, res, {}, {}, 0, {}, {}, {}, {}, {}};
+   for (const auto& f : map.floors) {
+@@ -690,7 +803,8 @@ Result<FusionResult> fuse(const MapData& map, const FusionOptions& opt) {
+ std::string FusionResult::transforms_yaml() const {
+   YAML::Emitter out;
+   out.SetDoublePrecision(12);
+-  out << YAML::BeginMap << YAML::Key << "floors" << YAML::Value << YAML::BeginSeq;
++  out << YAML::BeginMap << YAML::Key << "formulation" << YAML::Value << to_string(formulation)
++      << YAML::Key << "floors" << YAML::Value << YAML::BeginSeq;
+   for (const auto& [f, X] : floor_to_map) {
+     out << YAML::BeginMap << YAML::Key << "floor" << YAML::Value << f << YAML::Key << "theta"
+         << YAML::Value << X.theta() << YAML::Key << "t" << YAML::Value << YAML::Flow
+@@ -704,9 +818,9 @@ std::string FusionResult::transforms_yaml() const {
+ std::string FusionResult::report_yaml() const {
+   YAML::Emitter out;
+   out.SetDoublePrecision(9);
+-  out << YAML::BeginMap << YAML::Key << "converged" << YAML::Value << converged << YAML::Key
+-      << "final_error" << YAML::Value << final_error << YAML::Key << "seconds" << YAML::Value
+-      << seconds;
++  out << YAML::BeginMap << YAML::Key << "formulation" << YAML::Value << to_string(formulation)
++      << YAML::Key << "converged" << YAML::Value << converged << YAML::Key << "final_error"
++      << YAML::Value << final_error << YAML::Key << "seconds" << YAML::Value << seconds;
+   out << YAML::Key << "constraints" << YAML::Value << YAML::BeginSeq;
+   for (const auto& c : constraints) {
+     out << YAML::BeginMap << YAML::Key << "kind" << YAML::Value << c.kind << YAML::Key << "label"
+diff --git a/strataslam_core/src/scan_context.cpp b/strataslam_core/src/scan_context.cpp
+index fdae5f7..2859820 100644
+--- a/strataslam_core/src/scan_context.cpp
++++ b/strataslam_core/src/scan_context.cpp
+@@ -66,14 +66,17 @@ void ScanContextDatabase::add(KeyframeId id, ScanContext sc) {
+ }
+ 
+ std::vector<ScanContextDatabase::Candidate> ScanContextDatabase::query(
+-    const ScanContext& sc) const {
++    const ScanContext& sc, const std::function<bool(KeyframeId)>& accept) const {
+   std::vector<Candidate> out;
+   const int n = static_cast<int>(entries_.size()) - cfg_.exclude_recent;
+   if (n <= 0) return out;
+   // Stage 1: ring-key nearest neighbours (rotation invariant).
+   std::vector<std::pair<float, int>> ranked;
+   ranked.reserve(n);
+-  for (int i = 0; i < n; ++i) ranked.push_back({(entries_[i].sc.ring_key - sc.ring_key).norm(), i});
++  for (int i = 0; i < n; ++i) {
++    if (accept && !accept(entries_[i].id)) continue;
++    ranked.push_back({(entries_[i].sc.ring_key - sc.ring_key).norm(), i});
++  }
+   const int k = std::min(cfg_.num_candidates, static_cast<int>(ranked.size()));
+   std::partial_sort(ranked.begin(), ranked.begin() + k, ranked.end());
+   // Stage 2: full distance with column alignment.
+diff --git a/strataslam_core/src/slam_system.cpp b/strataslam_core/src/slam_system.cpp
+index 122399d..6faebec 100644
+--- a/strataslam_core/src/slam_system.cpp
++++ b/strataslam_core/src/slam_system.cpp
+@@ -277,16 +277,34 @@ struct SlamSystem::Impl {
+     return OdomMeasurement{t, a->pose.interpolateRt(b->pose, alpha)};
+   }
+ 
++  FloorId key_floor(FloorId f) const { return tuning.backend.debug_disable_floor_gating ? 0 : f; }
++  /// The debug height gate (BackendConfig::debug_height_gate_m) refuses this loop candidate: the
++  /// heights of the two keyframes in the optimized map (the rides measured by the IMU or the
++  /// barometer included, the loop closures' corrections too) differ by more than the gate. A
++  /// keyframe of a session whose floor is pending has its recorded odometry (Backend::pose_odom).
++  bool height_gated(KeyframeId a, KeyframeId b) const {
++    if (tuning.backend.debug_height_gate_m <= 0) return false;
++    if (!backend.has_keyframe(a) || !backend.has_keyframe(b)) return false;
++    return std::abs(backend.pose_odom(a).z() - backend.pose_odom(b).z()) >
++           tuning.backend.debug_height_gate_m;
++  }
++  /// Place-recognition filter for that gate, applied before the databases cap their candidates
++  /// (gating after the cap would let the refused candidates crowd out the admissible ones).
++  std::function<bool(KeyframeId)> height_gate_for(KeyframeId cur) const {
++    if (tuning.backend.debug_height_gate_m <= 0) return {};
++    return [this, cur](KeyframeId c) { return !height_gated(cur, c); };
++  }
+   FloorId current_floor() const { return pending.active ? kUnassignedFloor : mgr.floor(); }
+ 
+   ScanContextDatabase& sc_for(FloorId f) {
+-    auto it = sc_db.find(f);
+-    if (it == sc_db.end()) it = sc_db.emplace(f, ScanContextDatabase(tuning.scan_context)).first;
++    auto it = sc_db.find(key_floor(f));
++    if (it == sc_db.end())
++      it = sc_db.emplace(key_floor(f), ScanContextDatabase(tuning.scan_context)).first;
+     return it->second;
+   }
+   BowDatabase& bow_for(FloorId f) {
+-    auto it = bow_db.find(f);
+-    if (it == bow_db.end()) it = bow_db.emplace(f, BowDatabase(tuning.vocabulary)).first;
++    auto it = bow_db.find(key_floor(f));
++    if (it == bow_db.end()) it = bow_db.emplace(key_floor(f), BowDatabase(tuning.vocabulary)).first;
+     return it->second;
+   }
+ 
+@@ -313,6 +331,25 @@ struct SlamSystem::Impl {
+     r.T_odom_base = p;
+   }
+ 
++  /// Debug vertical drift (SystemTuning::debug_vertical_drift): the odometry's height gains
++  /// rate x the horizontal path walked. A frontend restarted from a drifted pose already carries
++  /// the drift up to then (drift_in_fe), which is not added twice.
++  double walked = 0.0, drift_in_fe = 0.0;
++  void inject_vertical_drift(FrontendResult& r) {
++    const double rate = tuning.debug_vertical_drift;
++    if (rate == 0.0 || !r.valid || planar()) return;
++    walked += (r.T_odom_base.rotation().matrix() * r.delta.translation()).head<2>().norm();
++    const gtsam::Pose3 p(
++        r.T_odom_base.rotation(),
++        r.T_odom_base.translation() + gtsam::Point3(0, 0, rate * walked - drift_in_fe));
++    if (last_pose) r.delta = last_pose->between(p);
++    r.T_odom_base = p;
++  }
++  void reset_frontend(const gtsam::Pose3& T) {
++    odom_fe->reset(T);
++    drift_in_fe = tuning.debug_vertical_drift * walked;
++  }
++
+   // ---------------- IMU, gravity, barometer ----------------
+ 
+   /// Up in the base frame as the platform defines it (a ground robot's base is parallel to the
+@@ -778,7 +815,7 @@ struct SlamSystem::Impl {
+     }
+     if (!odom_fe) return true;
+     const gtsam::Pose3 T_init(rotation_from_up(*up_base), gtsam::Point3(0, 0, 0));
+-    odom_fe->reset(T_init);
++    reset_frontend(T_init);
+     log->log(LogLevel::Info, "gravity alignment applied");
+     return true;
+   }
+@@ -931,8 +968,8 @@ struct SlamSystem::Impl {
+     // Every keyframe entering an existing graph must be connected: without an odometry predecessor
+     // it is linked to the previous keyframe of that graph with the weak bridge factor.
+     std::optional<KeyframeId> link = bridge_from;
+-    if (in.floor >= 0 && !odom_from && !link && last_kf_in_graph.count(in.floor))
+-      link = last_kf_in_graph[in.floor];
++    if (in.floor >= 0 && !odom_from && !link && last_kf_in_graph.count(key_floor(in.floor)))
++      link = last_kf_in_graph[key_floor(in.floor)];
+     if (in.floor >= 0 && open_tr.active && open_tr.on_level && open_tr.to == in.floor &&
+         open_tr.from != open_tr.to)
+       level_arrival(in);
+@@ -948,7 +985,7 @@ struct SlamSystem::Impl {
+ 
+     if (in.floor >= 0) {
+       last_kf_on_floor[in.floor] = in.id;
+-      last_kf_in_graph[in.floor] = in.id;
++      last_kf_in_graph[key_floor(in.floor)] = in.id;
+       const bool arrived_continuously = open_tr.active && open_tr.continuous &&
+                                         open_tr.to == in.floor && open_tr.from != open_tr.to;
+       finish_open_transition(in);
+@@ -987,7 +1024,7 @@ struct SlamSystem::Impl {
+         if (k.id == id) k.floor = floor;
+       register_place(id);
+       last_kf_on_floor[floor] = id;
+-      last_kf_in_graph[floor] = id;
++      last_kf_in_graph[key_floor(floor)] = id;
+     }
+     transit_kfs.clear();
+   }
+@@ -997,7 +1034,8 @@ struct SlamSystem::Impl {
+   /// rest go to the floor it arrived at (`first` is its first keyframe, already in its graph),
+   /// chained backwards from it.
+   void place_transit_keyframes(const KeyframeInput& first) {
+-    if (transit_kfs.empty()) return;
++    if (transit_kfs.empty() || tuning.backend.debug_disable_floor_gating)
++      return;  // the control mode keeps them in its single graph
+     const FloorId from = open_tr.from, to = first.floor;
+     const double z_from = open_tr.kf_before ? backend.keyframe(*open_tr.kf_before).T_odom_base.z()
+                                             : first.T_odom_base.z();
+@@ -1224,9 +1262,9 @@ struct SlamSystem::Impl {
+   /// Visual loop closure: BoW candidates (current floor only), PnP verification with >= 30 inliers.
+   void try_visual_loop(const KeyframeInput& cur, const VisualKf& vis) {
+     if (!tuning.vocabulary) return;
+-    const auto cands = bow_for(cur.floor).query(bow_of(vis), cur.session, cur.stamp,
+-                                                tuning.bow_exclude_recent_s, tuning.bow_min_score,
+-                                                static_cast<size_t>(tuning.bow_max_candidates));
++    const auto cands = bow_for(cur.floor).query(
++        bow_of(vis), cur.session, cur.stamp, tuning.bow_exclude_recent_s, tuning.bow_min_score,
++        static_cast<size_t>(tuning.bow_max_candidates), height_gate_for(cur.id));
+     if (debug_channel("LOOPS") && !cands.empty())
+       log->log(LogLevel::Debug,
+                strprintf("visual loop kf %lu: %zu BoW candidates, best score %.3f",
+@@ -1235,7 +1273,8 @@ struct SlamSystem::Impl {
+       if (!backend.has_keyframe(c.id)) continue;
+       if (backend.floor_of(c.id) != cur.floor) {
+         ++cross_floor_seen;
+-        continue;  // belt and braces: the database is the floor's own
++        if (!tuning.backend.debug_disable_floor_gating)
++          continue;  // belt and braces (the control mode removes it)
+       }
+       auto rel = verify_visual(vis, c.id);
+       if (debug_channel("LOOPS"))
+@@ -1372,7 +1411,7 @@ struct SlamSystem::Impl {
+   void try_lidar_loop(const KeyframeInput& cur) {
+     if (cur.cloud.empty()) return;
+     const ScanContext sc = make_scan_context(cur.cloud, tuning.scan_context);
+-    const auto cands = sc_for(cur.floor).query(sc);
++    const auto cands = sc_for(cur.floor).query(sc, height_gate_for(cur.id));
+     const FloorGraph& fg = backend.floor(cur.floor);
+     if (debug_channel("LOOPS") && !cands.empty())
+       log->log(LogLevel::Debug, strprintf("loop kf %lu: %zu scan-context candidates",
+@@ -1381,7 +1420,7 @@ struct SlamSystem::Impl {
+       if (!backend.has_keyframe(c.id)) continue;
+       if (backend.floor_of(c.id) != cur.floor) {
+         ++cross_floor_seen;
+-        continue;
++        if (!tuning.backend.debug_disable_floor_gating) continue;
+       }
+       const auto rel = verify_lidar(cur, c.id, c.match.yaw, &fg);
+       if (!rel) continue;
+@@ -1467,7 +1506,8 @@ struct SlamSystem::Impl {
+     pending.height_cues = pending.height_cues && height_cues_live();
+     const bool height_sensors = pending.height_cues || !cfg.multifloor.enabled;
+     // Relocalization may legitimately look at every floor: it decides which floor this session is
+-    // on. As the loop closures: the LiDAR first, then the camera, each as `loop_closure_from` says;
++    // on. A height gate guards it as it guards every loop (its keyframes' recorded odometry).
++    // As the loop closures: the LiDAR first, then the camera, each as `loop_closure_from` says;
+     // a camera's candidate verified (and refined) by the LiDAR. Until ADR-0081 a keyframe with an
+     // image was relocalized by the camera alone, unverified: a LiDAR's keyframes seldom had one.
+     // The camera's odometry relocalizes by the camera, as before (its keyframes' clouds are the
+@@ -1485,15 +1525,16 @@ struct SlamSystem::Impl {
+     if (lidar_reloc) {
+       const ScanContext sc = make_scan_context(cur.cloud, tuning.scan_context);
+       for (auto& [floor_key, db] : sc_db)
+-        for (const auto& c : db.query(sc))
++        for (const auto& c : db.query(sc, height_gate_for(cur.id)))
+           if (const auto rel = verify_lidar(cur, c.id, c.match.yaw, nullptr))
+             if (place(c.id, *rel)) return;
+     }
+     if (camera_reloc) {
+       const BowVector q = bow_of(*vis);
+       for (auto& [floor_key, db] : bow_db) {
+-        const auto cands = db.query(q, cur.session, cur.stamp, 0.0, tuning.bow_min_score,
+-                                    static_cast<size_t>(tuning.bow_max_candidates));
++        const auto cands =
++            db.query(q, cur.session, cur.stamp, 0.0, tuning.bow_min_score,
++                     static_cast<size_t>(tuning.bow_max_candidates), height_gate_for(cur.id));
+         for (const auto& c : cands) {
+           auto rel = verify_visual(*vis, c.id);
+           if (rel && modes.verify_loop_with_lidar && lidar_kf)
+@@ -1598,7 +1639,7 @@ struct SlamSystem::Impl {
+         if (k.id == id) k.floor = floor;
+       register_place(id);
+       last_kf_on_floor[floor] = id;
+-      last_kf_in_graph[floor] = id;
++      last_kf_in_graph[key_floor(floor)] = id;
+     }
+     pending = Pending{};
+   }
+@@ -1696,7 +1737,7 @@ struct SlamSystem::Impl {
+     mgr.odometry_rebased(corrected.z() - last_pose->z() + rebase);
+     const gtsam::Pose3 restart(corrected.rotation(),
+                                corrected.translation() + gtsam::Point3(0, 0, climb_dz + rebase));
+-    odom_fe->reset(restart);
++    reset_frontend(restart);
+     // The frame changed: a transition's poses from before follow it.
+     for (auto* f : {&tr_frame, &open_tr.frame})
+       if (*f) (*f)->restarted(*last_pose, restart);
+@@ -1782,19 +1823,21 @@ struct SlamSystem::Impl {
+   /// against the structure itself, not through the odometry's stairs: a mezzanine looking down
+   /// onto the floor below registers 1-2 m above it. Returns the height difference (ADR-0073).
+   std::optional<double> arrival_on_level(FloorId level) {
+-    if (sc_db.count(level) == 0 && bow_db.count(level) == 0) return std::nullopt;
++    if (sc_db.count(key_floor(level)) == 0 && bow_db.count(key_floor(level)) == 0)
++      return std::nullopt;
+     constexpr size_t kTried = 6;  // the last keyframes, on the level reached
+     for (size_t k = 0; k < std::min(kTried, transit_kfs.size()); ++k) {
+       const KeyframeInput& cur = backend.keyframe(transit_kfs[transit_kfs.size() - 1 - k]);
+       std::vector<std::pair<KeyframeId, gtsam::Pose3>> found;
+-      if (lidar_fe && !cur.cloud.empty() && sc_db.count(level)) {
++      if (lidar_fe && !cur.cloud.empty() && sc_db.count(key_floor(level))) {
+         const ScanContext sc = make_scan_context(cur.cloud, tuning.scan_context);
+         for (const auto& c : sc_for(level).query(sc))
+           if (const auto rel = verify_lidar(cur, c.id, c.match.yaw, nullptr))
+             found.emplace_back(c.id, *rel);
+       }
+       const auto vis = visual_kf.find(cur.id);
+-      if (found.empty() && vis != visual_kf.end() && tuning.vocabulary && bow_db.count(level)) {
++      if (found.empty() && vis != visual_kf.end() && tuning.vocabulary &&
++          bow_db.count(key_floor(level))) {
+         const auto cands = bow_for(level).query(bow_of(vis->second), cur.session, cur.stamp, 0.0,
+                                                 tuning.bow_min_score,
+                                                 static_cast<size_t>(tuning.bow_max_candidates));
+@@ -2161,6 +2204,7 @@ void SlamSystem::add_rgbd(const RgbdFrame& f) {
+     sf.up_base = s.gravity.up();
+   FrontendResult r = s.visual_fe->process(sf);
+   s.to_plane(r);
++  s.inject_vertical_drift(r);
+   if (debug_channel("TRACK"))
+     s.log->log(
+         LogLevel::Debug,
+@@ -2253,6 +2297,7 @@ void SlamSystem::add_lidar(const LidarScan& scan) {
+                                  .norm() *
+                              180.0 / M_PI));
+   s.to_plane(r);
++  s.inject_vertical_drift(r);
+   if (debug_channel("TRACK"))
+     s.log->log(LogLevel::Debug,
+                strprintf("scan t=%.2f pts=%zu valid=%d inl=%d fit=%.3f eig=%.4f state=%d "
+@@ -2333,7 +2378,7 @@ std::optional<gtsam::Pose3> SlamSystem::floor_anchor_from_odom() const {
+   const auto& s = *impl_;
+   const FloorId f = s.mgr.last_floor();
+   const auto fl = s.backend.floors();
+-  if (std::find(fl.begin(), fl.end(), f) == fl.end()) return std::nullopt;
++  if (std::find(fl.begin(), fl.end(), s.key_floor(f)) == fl.end()) return std::nullopt;
+   return s.backend.floor(f).T_odom_floor().inverse();
+ }
+ 
+@@ -2341,7 +2386,7 @@ std::optional<gtsam::Pose3> SlamSystem::floor_from_odom() const {
+   const auto& s = *impl_;
+   const FloorId f = s.mgr.last_floor();
+   const auto fl = s.backend.floors();
+-  if (std::find(fl.begin(), fl.end(), f) == fl.end()) return std::nullopt;
++  if (std::find(fl.begin(), fl.end(), s.key_floor(f)) == fl.end()) return std::nullopt;
+   const FloorGraph& g = s.backend.floor(f);
+   const auto ids = g.keyframe_ids();
+   if (ids.empty()) return g.T_odom_floor().inverse();
+@@ -2364,7 +2409,7 @@ std::vector<std::pair<Timestamp, gtsam::Pose3>> SlamSystem::floor_path(FloorId f
+   const auto& s = *impl_;
+   std::vector<std::pair<Timestamp, gtsam::Pose3>> out;
+   const auto fl = s.backend.floors();
+-  if (std::find(fl.begin(), fl.end(), floor) == fl.end()) return out;
++  if (std::find(fl.begin(), fl.end(), s.key_floor(floor)) == fl.end()) return out;
+   const FloorGraph& g = s.backend.floor(floor);
+   for (KeyframeId id : g.keyframe_ids()) out.push_back({g.node(id).stamp, g.pose(id)});
+   return out;
+@@ -2397,7 +2442,7 @@ std::vector<Eigen::Vector3f> SlamSystem::floor_cloud(FloorId floor, double voxel
+   const auto& s = *impl_;
+   std::vector<Eigen::Vector3f> merged;
+   const auto fl = s.backend.floors();
+-  if (std::find(fl.begin(), fl.end(), floor) == fl.end()) return merged;
++  if (std::find(fl.begin(), fl.end(), s.key_floor(floor)) == fl.end()) return merged;
+   const FloorGraph& g = s.backend.floor(floor);
+   const size_t k = s.thinning(g, max_points);
+   for (KeyframeId id : g.keyframe_ids()) {
+@@ -2421,7 +2466,7 @@ PointCloud SlamSystem::floor_cloud_colored(FloorId floor, double voxel, size_t m
+   const auto& s = *impl_;
+   PointCloud out;
+   const auto fl = s.backend.floors();
+-  if (std::find(fl.begin(), fl.end(), floor) == fl.end()) return out;
++  if (std::find(fl.begin(), fl.end(), s.key_floor(floor)) == fl.end()) return out;
+   const FloorGraph& g = s.backend.floor(floor);
+   const size_t k = s.thinning(g, max_points);
+   std::vector<Eigen::Vector3f> merged;
+diff --git a/strataslam_core/test/ablation_factors_test.cpp b/strataslam_core/test/ablation_factors_test.cpp
+new file mode 100644
+index 0000000..4964033
+--- /dev/null
++++ b/strataslam_core/test/ablation_factors_test.cpp
+@@ -0,0 +1,100 @@
++// Jacobians and exact-measurement zeros of the factors of the fusion ablation's other formulations
++// (se3soft, euler), at random states including yaw near +-pi (audit A3-10 found them without
++// tests).
++#include "strataslam/fusion/ablation_factors.hpp"
++
++#include <gtest/gtest.h>
++#include <gtsam/inference/Symbol.h>
++#include <gtsam/linear/NoiseModel.h>
++#include <gtsam/nonlinear/Values.h>
++#include <gtsam/nonlinear/factorTesting.h>
++
++#include <random>
++
++using namespace strataslam;
++using namespace strataslam::ablation;
++using gtsam::Symbol;
++
++namespace {
++
++std::vector<Eigen::Vector3d> random_points(std::mt19937& rng, int n) {
++  std::uniform_real_distribution<double> u(-5, 5);
++  std::vector<Eigen::Vector3d> p;
++  for (int i = 0; i < n; ++i) p.emplace_back(u(rng), u(rng), 0.3 * u(rng));
++  return p;
++}
++
++}  // namespace
++
++TEST(AblationFactors, JacobiansMatchFiniteDifferences) {
++  std::mt19937 rng(11);
++  std::uniform_real_distribution<double> u(-3, 3), yaw(-M_PI, M_PI);
++  const auto m1 = gtsam::noiseModel::Isotropic::Sigma(1, 0.1);
++  const auto m4 = gtsam::noiseModel::Isotropic::Sigma(4, 0.1);
++  for (int k = 0; k < 50; ++k) {
++    // Near the +-pi cut every few states: the anchor factors use sin/cos and must be smooth there.
++    const double ya = k % 5 == 0 ? M_PI - 1e-3 : yaw(rng),
++                 yb = k % 5 == 0 ? -M_PI + 1e-3 : yaw(rng);
++    const gtsam::Pose3 A(gtsam::Rot3::Ypr(ya, 0.02 * u(rng), 0.02 * u(rng)),
++                         gtsam::Point3(u(rng), u(rng), u(rng)));
++    const gtsam::Pose3 B(gtsam::Rot3::Ypr(yb, 0.02 * u(rng), 0.02 * u(rng)),
++                         gtsam::Point3(u(rng), u(rng), u(rng)));
++    gtsam::Values p3;
++    p3.insert(Symbol('f', 0), A);
++    p3.insert(Symbol('f', 1), B);
++    const gtsam::Vector4 va(u(rng), u(rng), u(rng), ya), vb(u(rng), u(rng), u(rng), yb);
++    gtsam::Values v4;
++    v4.insert(Symbol('f', 0), va);
++    v4.insert(Symbol('f', 1), vb);
++    const auto pa = random_points(rng, 3), pb = random_points(rng, 3);
++    for (bool use_z : {false, true}) {
++      EXPECT_TRUE(gtsam::internal::testFactorJacobians(
++          "Anchor3Factor", Anchor3Factor(Symbol('f', 0), Symbol('f', 1), pa, pb, use_z, 0.05), p3,
++          1e-6, 1e-5));
++      EXPECT_TRUE(gtsam::internal::testFactorJacobians(
++          "EulerAnchorFactor",
++          EulerAnchorFactor(Symbol('f', 0), Symbol('f', 1), pa, pb, use_z, 0.05), v4, 1e-6, 1e-5));
++    }
++    EXPECT_TRUE(gtsam::internal::testFactorJacobians(
++        "Height3Factor", Height3Factor(Symbol('f', 0), Symbol('f', 1), 2.5, m1), p3, 1e-6, 1e-5));
++    EXPECT_TRUE(gtsam::internal::testFactorJacobians(
++        "EulerHeight", EulerHeight(Symbol('f', 0), Symbol('f', 1), 2.5, m1), v4, 1e-6, 1e-5));
++    EXPECT_TRUE(gtsam::internal::testFactorJacobians(
++        "EulerBetween",
++        EulerBetween(Symbol('f', 0), Symbol('f', 1), Pose4(0.3, Eigen::Vector3d(1, 2, 3)), m4), v4,
++        1e-6, 1e-5));
++  }
++}
++
++TEST(AblationFactors, AnchorsOfAnExactTransformHaveZeroErrorInEveryFormulation) {
++  std::mt19937 rng(3);
++  // Floor b is floor a shifted by (4, -1, 3) and turned by 2.8 rad: points of b map onto the same
++  // world points.
++  const double yaw = 2.8;
++  const Eigen::Vector3d t(4, -1, 3);
++  const auto pb = random_points(rng, 4);
++  std::vector<Eigen::Vector3d> pa;
++  const Pose4 Xb(yaw, t);
++  for (const auto& p : pb) pa.push_back(Xb.act(p));  // floor a is the world frame
++  gtsam::Values p3, v4;
++  p3.insert(Symbol('f', 0), gtsam::Pose3());
++  p3.insert(Symbol('f', 1), gtsam::Pose3(gtsam::Rot3::Yaw(yaw), t));
++  v4.insert(Symbol('f', 0), gtsam::Vector4::Zero().eval());
++  v4.insert(Symbol('f', 1), gtsam::Vector4(t.x(), t.y(), t.z(), yaw));
++  EXPECT_LT(
++      Anchor3Factor(Symbol('f', 0), Symbol('f', 1), pa, pb, true, 0.05).unwhitenedError(p3).norm(),
++      1e-12);
++  EXPECT_LT(EulerAnchorFactor(Symbol('f', 0), Symbol('f', 1), pa, pb, true, 0.05)
++                .unwhitenedError(v4)
++                .norm(),
++            1e-12);
++  // The same yaw written as 2.8 - 2 pi: the anchor residual does not care (no unwrapped angle
++  // difference).
++  gtsam::Values v4w;
++  v4w.insert(Symbol('f', 0), gtsam::Vector4::Zero().eval());
++  v4w.insert(Symbol('f', 1), gtsam::Vector4(t.x(), t.y(), t.z(), yaw - 2 * M_PI));
++  EXPECT_LT(EulerAnchorFactor(Symbol('f', 0), Symbol('f', 1), pa, pb, true, 0.05)
++                .unwhitenedError(v4w)
++                .norm(),
++            1e-12);
++}
+diff --git a/strataslam_core/test/backend_test.cpp b/strataslam_core/test/backend_test.cpp
+index 8c3f4f1..0fcb403 100644
+--- a/strataslam_core/test/backend_test.cpp
++++ b/strataslam_core/test/backend_test.cpp
+@@ -150,6 +150,22 @@ TEST(BackendGating, TransitionKeyframesAreInNoGraphAndCannotCloseLoops) {
+   EXPECT_FALSE(be.add_loop(1, 1, gtsam::Pose3()).ok());
+ }
+ 
++TEST(BackendGating, DebugFlagRemovesTheGateForTheNegativeControl) {
++  BackendConfig cfg;
++  cfg.debug_disable_floor_gating = true;
++  Backend be(cfg);
++  const gtsam::Pose3 p0(gtsam::Rot3(), Vector3d(0, 0, 1.2));
++  ASSERT_TRUE(be.add_keyframe(kf(0, 0, p0), std::nullopt, {}, std::nullopt).ok());
++  ASSERT_TRUE(be.add_keyframe(kf(1, 1, p0 * gtsam::Pose3(gtsam::Rot3(), Vector3d(0, 0, 3))), 0,
++                              gtsam::Pose3(gtsam::Rot3(), Vector3d(0, 0, 3)), std::nullopt)
++                  .ok());
++  EXPECT_TRUE(be.add_loop(0, 1, gtsam::Pose3()).ok());  // claims the two floors are the same place
++  ASSERT_EQ(be.loops().size(), 1u);
++  EXPECT_NE(be.loops()[0].from_floor, be.loops()[0].to_floor);  // ground-truth floors still differ
++  // With the gate off both floors live in one graph (the robust kernel may still down-weight it).
++  EXPECT_EQ(be.floors().size(), 1u);
++}
++
+ TEST(Backend, NewSessionIsBridgedWithAWeakFactor) {
+   Backend be(BackendConfig{});
+   const gtsam::Pose3 p(gtsam::Rot3(), Vector3d(0, 0, 1.2));
+diff --git a/strataslam_core/test/fusion_test.cpp b/strataslam_core/test/fusion_test.cpp
+index 8305cf1..f1b5bea 100644
+--- a/strataslam_core/test/fusion_test.cpp
++++ b/strataslam_core/test/fusion_test.cpp
+@@ -172,21 +172,27 @@ struct Synthetic {
+ 
+ }  // namespace
+ 
+-TEST(Fusion, RecoversTheFloorTransformsFromTransitions) {
++TEST(Fusion, AllThreeFormulationsRecoverTheFloorTransformsFromTransitions) {
+   const Synthetic s;
+-  FusionOptions opt;
+-  opt.floor_height_prior = 3.0;
+-  const auto r = fuse(s.map, opt);
+-  ASSERT_TRUE(r.ok()) << r.error().message;
+-  ASSERT_TRUE(r.value().finite());
+-  EXPECT_TRUE(r.value().converged);
+-  for (const auto& [floor, X] : s.truth) {
+-    EXPECT_LT(pose4_err(r.value().floor_to_map.at(floor), X), 2e-3) << "floor " << floor;
++  for (Formulation f : {Formulation::Lie4, Formulation::Se3Soft, Formulation::Euler}) {
++    FusionOptions opt;
++    opt.formulation = f;
++    opt.floor_height_prior = 3.0;
++    const auto r = fuse(s.map, opt);
++    ASSERT_TRUE(r.ok()) << to_string(f) << ": " << r.error().message;
++    ASSERT_TRUE(r.value().finite());
++    EXPECT_TRUE(r.value().converged);
++    for (const auto& [floor, X] : s.truth) {
++      EXPECT_LT(pose4_err(r.value().floor_to_map.at(floor), X), 2e-3)
++          << to_string(f) << " floor " << floor;
++    }
++    EXPECT_EQ(r.value().covariance.size(), 3u);
++    // The ablation compares formulations by the time of their own part: graph and optimization, a
++    // part of the whole (audit AUD-053: the published time was the whole of fuse(), dominated by
++    // the stacking common to all three).
++    EXPECT_GT(r.value().optimize_seconds, 0.0);
++    EXPECT_LE(r.value().optimize_seconds, r.value().seconds);
+   }
+-  EXPECT_EQ(r.value().covariance.size(), 3u);
+-  // The graph and its optimization are a part of the whole, which includes the stacking.
+-  EXPECT_GT(r.value().optimize_seconds, 0.0);
+-  EXPECT_LE(r.value().optimize_seconds, r.value().seconds);
+ }
+ 
+ TEST(Fusion, ElevatorHeightComesFromTheBarometerFactor) {
+@@ -370,6 +376,16 @@ TEST(Fusion, AnchorsLoadFromYaml) {
+   EXPECT_FALSE(load_anchors(path + ".missing").ok());
+ }
+ 
++TEST(Fusion, FormulationNamesRoundTrip) {
++  for (Formulation f : {Formulation::Lie4, Formulation::Se3Soft, Formulation::Euler}) {
++    Formulation back;
++    ASSERT_TRUE(parse_formulation(to_string(f), &back));
++    EXPECT_EQ(back, f);
++  }
++  Formulation x;
++  EXPECT_FALSE(parse_formulation("nope", &x));
++}
++
+ // ---------------- same level ----------------
+ 
+ namespace {
+diff --git a/strataslam_core/test/lidar_test.cpp b/strataslam_core/test/lidar_test.cpp
+index 460607b..e425cf3 100644
+--- a/strataslam_core/test/lidar_test.cpp
++++ b/strataslam_core/test/lidar_test.cpp
+@@ -195,6 +195,25 @@ TEST(ScanContext, DatabaseFindsRevisitAndSkipsRecentEntries) {
+   EXPECT_TRUE(small.query(q).empty());
+ }
+ 
++TEST(ScanContext, DatabaseFilterActsBeforeTheShortlist) {
++  ScanContextConfig cfg;
++  cfg.max_range = 20;
++  cfg.exclude_recent = 0;
++  cfg.num_candidates = 1;  // the ring-key shortlist keeps one entry
++  ScanContextDatabase db(cfg);
++  const auto pts =
++      sample_room({-4, -2, -1.5}, {3, 3, 1.5}, 20, 7, {{{1.5, 0, -1.5}, {2.5, 1, 1.0}}});
++  db.add(3, make_scan_context(pts, cfg));
++  db.add(50, make_scan_context(pts, cfg));  // the same place on an identical floor
++  const auto q = make_scan_context(pts, cfg);
++  const auto res = db.query(q, [](KeyframeId id) { return id != 3; });
++  ASSERT_EQ(res.size(), 1u);
++  EXPECT_EQ(res.front().id, 50u);
++  const auto other = db.query(q, [](KeyframeId id) { return id != 50; });
++  ASSERT_EQ(other.size(), 1u);
++  EXPECT_EQ(other.front().id, 3u);
++}
++
+ TEST(ScanContext, PayloadRoundTrip) {
+   ScanContextConfig cfg;
+   const ScanContext a = make_scan_context(asymmetric_scene(1), cfg);
+diff --git a/strataslam_core/test/visual_test.cpp b/strataslam_core/test/visual_test.cpp
+index 5674a73..3bb0903 100644
+--- a/strataslam_core/test/visual_test.cpp
++++ b/strataslam_core/test/visual_test.cpp
+@@ -300,6 +300,31 @@ TEST(Bow, DatabaseRanksTheRevisitAndHonoursTemporalExclusion) {
+   EXPECT_EQ(other.front().id, 3u);
+ }
+ 
++TEST(Bow, DatabaseFilterActsBeforeTheCandidateCap) {
++  BowConfig cfg;
++  cfg.branching = 10;
++  cfg.levels = 4;
++  auto vocab = std::make_shared<const BowVocabulary>(
++      BowVocabulary::train(random_descriptors(60000, 1), cfg));
++  BowDatabase db(vocab);
++  // Places 0-4 and their identical twins 10-14 (identical floors).
++  for (int i = 0; i < 5; ++i) {
++    const auto d = random_descriptors(300, 100 + i);
++    db.add(i, 0, static_cast<Timestamp>(i) * 1000000000LL, vocab->transform(d));
++    db.add(10 + i, 0, static_cast<Timestamp>(5 + i) * 1000000000LL, vocab->transform(d));
++  }
++  const BowVector q = vocab->transform(noisy(random_descriptors(300, 102), 6, 9));
++  const Timestamp now = 30LL * 1000000000LL;
++  // With one candidate allowed, refusing the twins must still leave the right place, not an empty
++  // list.
++  const auto res = db.query(q, 0, now, 10.0, 0.05, 1, [](KeyframeId id) { return id < 10; });
++  ASSERT_EQ(res.size(), 1u);
++  EXPECT_EQ(res.front().id, 2u);
++  const auto twins = db.query(q, 0, now, 10.0, 0.05, 1, [](KeyframeId id) { return id >= 10; });
++  ASSERT_EQ(twins.size(), 1u);
++  EXPECT_EQ(twins.front().id, 12u);
++}
++
+ TEST(Bow, VocabularySaveLoadRoundTripAndVersionCheck) {
+   BowConfig cfg;
+   cfg.branching = 6;
+diff --git a/strataslam_core/tools/fuse_tool.cpp b/strataslam_core/tools/fuse_tool.cpp
+index f472655..0fb9f0d 100644
+--- a/strataslam_core/tools/fuse_tool.cpp
++++ b/strataslam_core/tools/fuse_tool.cpp
+@@ -1,5 +1,6 @@
+ // Offline floor fusion of a saved map: reads <map_dir>, writes <map_dir>/fused/.
+-// Usage: fuse_tool <map_dir> [--anchors anchors.yaml] [--floor-height-prior m]
++// Usage: fuse_tool <map_dir> [--formulation lie4|se3soft|euler] [--anchors anchors.yaml]
++// [--floor-height-prior m]
+ #include <cstdio>
+ #include <sstream>
+ #include <string>
+@@ -9,8 +10,8 @@
+ int main(int argc, char** argv) {
+   if (argc < 2) {
+     std::fprintf(stderr,
+-                 "usage: %s <map_dir> [--anchors file.yaml] [--floor-height-prior m] "
+-                 "[--stacking on|off] [--same-level A,B;C,D]\n",
++                 "usage: %s <map_dir> [--formulation lie4|se3soft|euler] [--anchors file.yaml] "
++                 "[--floor-height-prior m] [--stacking on|off] [--same-level A,B;C,D]\n",
+                  argv[0]);
+     return 2;
+   }
+@@ -18,7 +19,12 @@ int main(int argc, char** argv) {
+   strataslam::FusionOptions opt;
+   for (int i = 2; i + 1 < argc; i += 2) {
+     const std::string k = argv[i], v = argv[i + 1];
+-    if (k == "--anchors") {
++    if (k == "--formulation") {
++      if (!strataslam::parse_formulation(v, &opt.formulation)) {
++        std::fprintf(stderr, "unknown formulation '%s'\n", v.c_str());
++        return 2;
++      }
++    } else if (k == "--anchors") {
+       const auto a = strataslam::load_anchors(v);
+       if (!a) {
+         std::fprintf(stderr, "%s\n", a.error().message.c_str());
+diff --git a/strataslam_sim/CMakeLists.txt b/strataslam_sim/CMakeLists.txt
+index 5444e0f..a22a10f 100644
+--- a/strataslam_sim/CMakeLists.txt
++++ b/strataslam_sim/CMakeLists.txt
+@@ -30,6 +30,11 @@ add_executable(strataslam_probe_scenario tools/probe_scenario.cpp)
+ target_link_libraries(strataslam_probe_scenario PRIVATE strataslam_sim)
+ add_executable(strataslam_dump_scenario tools/dump_scenario.cpp)
+ target_link_libraries(strataslam_dump_scenario PRIVATE strataslam_sim)
++add_executable(strataslam_fusion_ablation tools/fusion_ablation.cpp)
++target_link_libraries(strataslam_fusion_ablation PRIVATE strataslam_sim)
++add_executable(strataslam_fusion_ablation_synthetic tools/fusion_ablation_synthetic.cpp)
++target_link_libraries(strataslam_fusion_ablation_synthetic PRIVATE strataslam::core)
++target_compile_options(strataslam_fusion_ablation_synthetic PRIVATE -Wall -Wextra -Werror)
+ add_executable(strataslam_probe_pairs tools/probe_pairs.cpp)
+ target_link_libraries(strataslam_probe_pairs PRIVATE strataslam_sim)
+ add_executable(strataslam_scenario_runner tools/scenario_runner.cpp)
+@@ -69,7 +74,7 @@ include(\"\${CMAKE_CURRENT_LIST_DIR}/strataslam_simTargets.cmake\")
+ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/strataslam_simConfig.cmake DESTINATION share/strataslam_sim/cmake)
+ 
+ # Same warning policy as the library for every tool, test and benchmark (spec 12.9; audit AUD-019).
+-foreach(t strataslam_probe_lidar strataslam_probe_visual strataslam_probe_scenario strataslam_dump_scenario
++foreach(t strataslam_probe_lidar strataslam_probe_visual strataslam_probe_scenario strataslam_dump_scenario strataslam_fusion_ablation
+           strataslam_probe_pairs strataslam_sim_tests strataslam_scenario_tests strataslam_benchmarks)
+   if(TARGET ${t})
+     target_compile_options(${t} PRIVATE -Wall -Wextra -Werror)
+diff --git a/strataslam_sim/src/scenarios.cpp b/strataslam_sim/src/scenarios.cpp
+index 006d30b..3e74f22 100644
+--- a/strataslam_sim/src/scenarios.cpp
++++ b/strataslam_sim/src/scenarios.cpp
+@@ -113,8 +113,9 @@ ScenarioSpec make_scenario(const std::string& id, uint64_t seed) {
+     s.trajectory = share(tb.build());
+     s.sim.lidar = true;
+     s.slam.sensors.lidar.enabled = true;
+-  } else if (id == "S03") {
+-    s.description = "Two identical floors, stairs, camera, no IMU";
++  } else if (id == "S03" || id == "S04") {
++    s.description = id == "S03" ? "Two identical floors, stairs, camera, no IMU"
++                                : "S03 with the floor gate disabled (negative control)";
+     bc.num_floors = 2;
+     bc.identical_floors = true;
+     bc.with_elevator = false;
+@@ -125,6 +126,7 @@ ScenarioSpec make_scenario(const std::string& id, uint64_t seed) {
+     tb.walk({{13.2, 3}, {29, 3}, {29, 19}, {3, 19}, {3, 3}, {13.2, 3}});
+     s.trajectory = share(tb.build());
+     enable_camera(s);
++    s.tuning.backend.debug_disable_floor_gating = (id == "S04");
+   } else if (id == "S16" || id == "S17") {
+     s.description = id == "S16" ? "Two identical floors, ramp, the same ring walked on both, camera"
+                                 : "S16 with a gentle ramp (2.9 degrees, 30 m flights)";
+@@ -634,9 +636,10 @@ void apply_acceptance_criteria(const ScenarioSpec& spec, const Simulator& sim, c
+                                ScenarioResult& r) {
+   const auto fail = [&](const std::string& msg) { r.failures.push_back(msg); };
+   // Layer 1 of the floor gate in every scenario, not only S03: the place databases (BoW and Scan
+-  // Context) are per floor, so no candidate of another floor may ever come up. Before, a single
+-  // Scan Context database for all floors passed every LiDAR scenario (audit AUD-034).
+-  if (r.cross_floor_candidates != 0)
++  // Context) are per floor, so no candidate of another floor may ever come up. Only the negative
++  // control (S04, gate off) sees them. Before, a single Scan Context database for all floors passed
++  // every LiDAR scenario (audit AUD-034).
++  if (!spec.tuning.backend.debug_disable_floor_gating && r.cross_floor_candidates != 0)
+     fail(std::to_string(r.cross_floor_candidates) +
+          " loop candidates from another floor reached the loop search (layer 1 of the gate)");
+   const auto check_ate = [&](double limit) {
+@@ -781,6 +784,10 @@ void apply_acceptance_criteria(const ScenarioSpec& spec, const Simulator& sim, c
+       fail("expected 2 submaps, got " + std::to_string(r.map.floors.size()));
+     expect_transition(strataslam::TransitionType::Ramp);
+     if (r.cross_floor_candidates != 0) fail("gating layer 1 returned cross-floor candidates");
++  } else if (spec.id == "S04") {
++    // Negative control: without the gate, aliased candidates become accepted loops across floors.
++    if (!(m.collapse > 0.0))
++      fail("negative control did not m.collapse: the test cannot detect the problem");
+   } else if (spec.id == "S08" || spec.id == "S13") {
+     expect_transition(strataslam::TransitionType::Ramp);
+     check_ate(0.15);
+diff --git a/strataslam_sim/test/scenario_test.cpp b/strataslam_sim/test/scenario_test.cpp
+index ddb8b43..7b2ea5c 100644
+--- a/strataslam_sim/test/scenario_test.cpp
++++ b/strataslam_sim/test/scenario_test.cpp
+@@ -46,6 +46,7 @@ void check(const std::string& id) {
+ TEST(Scenario, S01_OneFloorCameraLoop) { check("S01"); }
+ TEST(Scenario, S02_OneFloorLidarLoop) { check("S02"); }
+ TEST(Scenario, S03_IdenticalFloorsStairs) { check("S03"); }
++TEST(Scenario, S04_NegativeControlCollapsesWithoutGate) { check("S04"); }
+ TEST(Scenario, S05_ElevatorBarometer) { check("S05"); }
+ TEST(Scenario, S06_ElevatorImu) { check("S06"); }
+ TEST(Scenario, S07_ElevatorWithoutSensorsAnchorsFusion) { check("S07"); }
+diff --git a/strataslam_sim/tools/fusion_ablation.cpp b/strataslam_sim/tools/fusion_ablation.cpp
+new file mode 100644
+index 0000000..da3c55f
+--- /dev/null
++++ b/strataslam_sim/tools/fusion_ablation.cpp
+@@ -0,0 +1,55 @@
++// Runs a scenario per seed once and fuses the resulting map with every formulation (same inputs).
++// Usage: fusion_ablation <S07|S11> <seed_first> <seed_count>
++// Output: one JSON object per line: {scenario, seed, formulation, trans_err_m, rot_err_deg,
++// seconds, converged, finite}; `seconds` is the graph construction and optimization
++// (FusionResult::optimize_seconds), not the common stacking.
++#include <cstdio>
++#include <string>
++
++#include "strataslam_sim/scenarios.hpp"
++
++int main(int argc, char** argv) {
++  if (argc < 4) {
++    std::fprintf(stderr, "usage: %s <S07|S11> <seed_first> <seed_count>\n", argv[0]);
++    return 2;
++  }
++  const std::string id = argv[1];
++  const uint64_t first = std::stoull(argv[2]);
++  const int count = std::stoi(argv[3]);
++  for (int i = 0; i < count; ++i) {
++    const uint64_t seed = first + i;
++    const auto spec = strataslam_sim::make_scenario(id, seed);
++    const auto r = strataslam_sim::run_scenario(spec);
++    strataslam_sim::Simulator sim(spec.building, spec.trajectory, spec.sim);
++    strataslam::FusionOptions base;
++    base.floor_height_prior = spec.slam.multifloor.floor_height_prior;
++    strataslam_sim::AnchorChoice choice;
++    choice.stairs = id == "S11";
++    base.anchors = strataslam_sim::make_anchors(sim, r, seed, 0.05, choice);
++    for (strataslam::Formulation f :
++         {strataslam::Formulation::Lie4, strataslam::Formulation::Se3Soft,
++          strataslam::Formulation::Euler}) {
++      strataslam::FusionOptions o = base;
++      o.formulation = f;
++      const auto fused = strataslam::fuse(r.map, o);
++      if (!fused.ok()) {
++        std::printf(
++            "{\"scenario\": \"%s\", \"seed\": %llu, \"formulation\": \"%s\", \"converged\": false, "
++            "\"finite\": false, \"trans_err_m\": null, \"rot_err_deg\": null, \"seconds\": null}\n",
++            id.c_str(), static_cast<unsigned long long>(seed), strataslam::to_string(f));
++        continue;
++      }
++      const auto m = strataslam_sim::evaluate_fusion(spec, sim, r, fused.value());
++      const bool finite = fused.value().finite() && std::isfinite(m.worst_translation) &&
++                          std::isfinite(m.worst_rotation_deg);
++      std::printf(
++          "{\"scenario\": \"%s\", \"seed\": %llu, \"formulation\": \"%s\", \"converged\": %s, "
++          "\"finite\": %s, \"trans_err_m\": %.6f, \"rot_err_deg\": %.6f, \"seconds\": %.6f}\n",
++          id.c_str(), static_cast<unsigned long long>(seed), strataslam::to_string(f),
++          fused.value().converged ? "true" : "false", finite ? "true" : "false",
++          m.worst_translation, m.worst_rotation_deg, fused.value().optimize_seconds);
++    }
++    std::fflush(stdout);
++  }
++  return 0;
++}
+diff --git a/strataslam_sim/tools/fusion_ablation_synthetic.cpp b/strataslam_sim/tools/fusion_ablation_synthetic.cpp
+new file mode 100644
+index 0000000..e1e0531
+--- /dev/null
++++ b/strataslam_sim/tools/fusion_ablation_synthetic.cpp
+@@ -0,0 +1,165 @@
++// Fusion ablation on synthetic floor graphs with an exact truth, in the cases where the
++// formulations can differ (ADR-0040). Each case builds floor frames with known Pose4s, relative
++// transition measurements and anchor marks with noise, fuses them with the three formulations (same
++// inputs) and measures the 4-DoF error of every floor against the truth.
++//   wrap   two floors turned by ~180 deg: the transition and the anchors put the relative yaw on
++//          either side of +-pi (a formulation that does not wrap the yaw residual sees ~360 deg).
++//   chain  ten floors chained by transitions with yaw noise, anchors on the first and last only.
++//   sparse two floors, one anchor set of two points with 10 cm of marking error, no transition.
++//   wrap-nognc, chain-nognc: the same without GNC, which otherwise hides a wrong residual by
++//          rejecting the constraint (the formulation's own behaviour shows only without it).
++// Usage: fusion_ablation_synthetic <case> <seed_first> <seed_count>     (JSON lines, as
++// fusion_ablation)
++#include <cmath>
++#include <cstdio>
++#include <random>
++#include <string>
++
++#include "strataslam/evaluation/metrics.hpp"
++#include "strataslam/fusion/fusion.hpp"
++
++namespace {
++
++using strataslam::FloorId;
++using strataslam::Pose4;
++
++struct Case {
++  strataslam::MapData map;
++  strataslam::FusionOptions options;
++  std::map<FloorId, Pose4> truth;  ///< T_map_floor, floor 0 = identity
++};
++
++strataslam::KeyframeRecord keyframe_at_origin(strataslam::KeyframeId id) {
++  strataslam::KeyframeRecord k;
++  k.id = id;
++  k.stamp_ns = 1000000000LL * static_cast<int64_t>(id + 1);
++  return k;
++}
++
++/// Floors 0..n-1 with the given true poses; transition i -> i+1 measured with yaw/xy/z noise.
++Case make_case(const std::vector<Pose4>& truth, std::mt19937_64& rng, bool transitions,
++               double yaw_sigma, double xy_sigma,
++               const std::vector<std::pair<FloorId, FloorId>>& anchored, int anchor_points,
++               double anchor_sigma) {
++  std::normal_distribution<double> n01(0.0, 1.0);
++  Case c;
++  for (size_t f = 0; f < truth.size(); ++f) {
++    strataslam::FloorData fd;
++    fd.metadata.id = static_cast<FloorId>(f);
++    fd.keyframes = {
++        keyframe_at_origin(10 * f),
++        keyframe_at_origin(10 * f + 1)};  // kf_after, kf_before (both at the frame origin)
++    c.map.floors.push_back(fd);
++    c.truth[static_cast<FloorId>(f)] = truth[0].inverse() * truth[f];
++  }
++  if (transitions) {
++    for (size_t f = 0; f + 1 < truth.size(); ++f) {
++      const Pose4 rel = truth[f].inverse() * truth[f + 1];
++      strataslam::TransitionRecord t;
++      t.type = strataslam::TransitionType::Stairs;
++      t.from = static_cast<FloorId>(f);
++      t.to = static_cast<FloorId>(f + 1);
++      t.kf_before = 10 * f + 1;
++      t.kf_after = 10 * (f + 1);
++      t.continuous_tracking = true;
++      t.delta_z = rel.translation().z();
++      t.relative = std::array<double, 4>{
++          rel.theta() + yaw_sigma * n01(rng), rel.translation().x() + xy_sigma * n01(rng),
++          rel.translation().y() + xy_sigma * n01(rng), rel.translation().z() + 0.02 * n01(rng)};
++      Eigen::Matrix4d cov = Eigen::Vector4d(yaw_sigma * yaw_sigma, xy_sigma * xy_sigma,
++                                            xy_sigma * xy_sigma, 0.02 * 0.02)
++                                .asDiagonal();
++      t.covariance = cov;
++      c.map.transitions.push_back(t);
++    }
++  }
++  // Anchor marks: the same world points (a shaft, 4 m wide) seen from each anchored floor.
++  for (const auto& [a, b] : anchored) {
++    strataslam::AnchorSet set;
++    set.name = "shaft " + std::to_string(a) + "-" + std::to_string(b);
++    set.sigma = anchor_sigma;
++    for (int i = 0; i < anchor_points; ++i) {
++      const Eigen::Vector3d world(8.0 + 4.0 * (i % 2), 3.0 + 4.0 * (i / 2), 1.0);
++      for (FloorId f : {a, b}) {
++        const Pose4& X = truth[static_cast<size_t>(f)];
++        const Eigen::Vector3d at_level = world + Eigen::Vector3d(0, 0, X.translation().z());
++        set.points[f].push_back(X.inverse().act(at_level) +
++                                anchor_sigma * Eigen::Vector3d(n01(rng), n01(rng), n01(rng)));
++      }
++    }
++    c.options.anchors.push_back(set);
++  }
++  return c;
++}
++
++Case build(const std::string& name, uint64_t seed) {
++  std::mt19937_64 rng(seed);
++  std::uniform_real_distribution<double> u(-1.0, 1.0);
++  if (name == "wrap" || name == "wrap-nognc") {
++    // 180 deg +- 0.3 deg: the measured relative yaw falls on either side of +-pi from seed to seed.
++    const std::vector<Pose4> truth = {
++        Pose4(), Pose4(M_PI - 0.003 * (1.0 + u(rng)), Eigen::Vector3d(20.0, 10.0, 3.0))};
++    return make_case(truth, rng, true, 0.004, 0.05, {{0, 1}}, 4, 0.03);
++  }
++  if (name == "chain" || name == "chain-nognc") {
++    std::vector<Pose4> truth;
++    for (int f = 0; f < 10; ++f)
++      truth.emplace_back(0.3 * f + 0.05 * u(rng),
++                         Eigen::Vector3d(2.0 * u(rng), 2.0 * u(rng), 3.0 * f));
++    return make_case(truth, rng, true, 0.01, 0.05, {{0, 9}}, 4, 0.03);
++  }
++  // sparse
++  const std::vector<Pose4> truth = {
++      Pose4(), Pose4(1.0 + 0.5 * u(rng), Eigen::Vector3d(5.0 * u(rng), 5.0 * u(rng), 3.0))};
++  Case c = make_case(truth, rng, false, 0.0, 0.0, {{0, 1}}, 2, 0.10);
++  c.options.floor_height_prior = 3.0;
++  return c;
++}
++
++}  // namespace
++
++int main(int argc, char** argv) {
++  if (argc < 4) {
++    std::fprintf(stderr,
++                 "usage: %s <wrap|chain|sparse|wrap-nognc|chain-nognc> <seed_first> <seed_count>\n",
++                 argv[0]);
++    return 2;
++  }
++  const std::string name = argv[1];
++  const uint64_t first = std::stoull(argv[2]);
++  const int count = std::stoi(argv[3]);
++  for (int i = 0; i < count; ++i) {
++    const uint64_t seed = first + static_cast<uint64_t>(i);
++    const Case c = build(name, seed);
++    for (strataslam::Formulation f :
++         {strataslam::Formulation::Lie4, strataslam::Formulation::Se3Soft,
++          strataslam::Formulation::Euler}) {
++      strataslam::FusionOptions o = c.options;
++      o.formulation = f;
++      o.auto_stacking = false;
++      o.use_gnc = name.find("-nognc") == std::string::npos;
++      const auto fused = strataslam::fuse(c.map, o);
++      if (!fused.ok()) {
++        std::printf(
++            "{\"scenario\": \"%s\", \"seed\": %llu, \"formulation\": \"%s\", \"converged\": false, "
++            "\"finite\": false, \"trans_err_m\": null, \"rot_err_deg\": null, \"seconds\": null}\n",
++            name.c_str(), static_cast<unsigned long long>(seed), strataslam::to_string(f));
++        continue;
++      }
++      const auto errors = strataslam::eval::fusion_errors(fused.value().floor_to_map, c.truth);
++      double t = 0, r = 0;
++      for (const auto& [fid, e] : errors) {
++        t = std::max(t, e.trans_m);
++        r = std::max(r, e.rot_deg);
++      }
++      const bool finite = fused.value().finite() && std::isfinite(t) && std::isfinite(r);
++      std::printf(
++          "{\"scenario\": \"%s\", \"seed\": %llu, \"formulation\": \"%s\", \"converged\": %s, "
++          "\"finite\": %s, \"trans_err_m\": %.6f, \"rot_err_deg\": %.6f, \"seconds\": %.6f}\n",
++          name.c_str(), static_cast<unsigned long long>(seed), strataslam::to_string(f),
++          fused.value().converged ? "true" : "false", finite ? "true" : "false", t, r,
++          fused.value().optimize_seconds);
++    }
++  }
++  return 0;
++}
+diff --git a/strataslam_sim/tools/scenario_runner.cpp b/strataslam_sim/tools/scenario_runner.cpp
+index 66ce129..8e05801 100644
+--- a/strataslam_sim/tools/scenario_runner.cpp
++++ b/strataslam_sim/tools/scenario_runner.cpp
+@@ -2,8 +2,17 @@
+ // metric and the acceptance failures; optionally writes the map. Used by scripts/run_seeds.py for
+ // the multi-seed acceptance (ADR-0035) and for bit-exact determinism checks. Usage:
+ // strataslam_scenario_runner <Sxx> <seed> [threads] [map_out_dir] [--pixel-sigma px] [--image WxH]
++//                            [--no-partition] [--height-gate m] [--no-height-sensors]
++//                            [--accel-bias m/s^2] [--vertical-drift fraction]
+ //   --pixel-sigma / --image change the simulated camera (default 0.5 px, 320x240) for noise
+-//   studies.
++//   studies. --no-partition removes the per-floor partition (one graph and one place database,
++//   as the negative control S04) and --height-gate refuses loop candidates whose altitudes differ
++//   by more than m metres: the comparison with a single map guarded by a metric height gate.
++//   --no-height-sensors leaves the IMU and the barometer out of the SLAM (an elevator ride is then
++//   unobservable). --accel-bias sets the standard deviation of the simulated accelerometer's
++//   initial offset per axis (default 0.02 m/s^2): an uncalibrated IMU, whose gravity tilts.
++//   --vertical-drift adds that many metres of height to the odometry per metre walked (0.01: a
++//   1 % slope): the vertical drift of an odometry on stairs, ramps and floors.
+ #include <cmath>
+ #include <cstdio>
+ #include <cstdlib>
+@@ -34,19 +43,36 @@ int main(int argc, char** argv) {
+   std::vector<std::string> pos;
+   double pixel_sigma = -1;
+   int width = 0, height = 0;
++  bool no_partition = false;
++  double height_gate = 0;
++  bool no_height_sensors = false;
++  double accel_bias = -1;
++  double vertical_drift = 0;
+   for (int i = 1; i < argc; ++i) {
+     const std::string a = argv[i];
+     if (a == "--pixel-sigma" && i + 1 < argc)
+       pixel_sigma = std::atof(argv[++i]);
++    else if (a == "--no-partition")
++      no_partition = true;
++    else if (a == "--accel-bias" && i + 1 < argc)
++      accel_bias = std::atof(argv[++i]);
++    else if (a == "--vertical-drift" && i + 1 < argc)
++      vertical_drift = std::atof(argv[++i]);
++    else if (a == "--no-height-sensors")
++      no_height_sensors = true;
++    else if (a == "--height-gate" && i + 1 < argc)
++      height_gate = std::atof(argv[++i]);
+     else if (a == "--image" && i + 1 < argc &&
+              std::sscanf(argv[++i], "%dx%d", &width, &height) == 2) {
+     } else
+       pos.push_back(a);
+   }
+   if (pos.size() < 2) {
+-    std::fprintf(
+-        stderr, "usage: %s <Sxx> <seed> [threads] [map_out_dir] [--pixel-sigma px] [--image WxH]\n",
+-        argv[0]);
++    std::fprintf(stderr,
++                 "usage: %s <Sxx> <seed> [threads] [map_out_dir] [--pixel-sigma px] [--image WxH] "
++                 "[--no-partition] [--height-gate m] [--no-height-sensors] [--accel-bias m/s^2] "
++                 "[--vertical-drift fraction]\n",
++                 argv[0]);
+     return 2;
+   }
+   const std::string id = pos[0];
+@@ -54,6 +80,14 @@ int main(int argc, char** argv) {
+   auto spec = strataslam_sim::make_scenario(id, seed);
+   if (pos.size() > 2) spec.slam.runtime.threads = std::atoi(pos[2].c_str());
+   if (pixel_sigma >= 0) spec.sim.pixel_sigma = pixel_sigma;
++  if (no_partition) spec.tuning.backend.debug_disable_floor_gating = true;
++  if (height_gate > 0) spec.tuning.backend.debug_height_gate_m = height_gate;
++  if (accel_bias >= 0) spec.sim.accel_bias_init = accel_bias;
++  spec.tuning.debug_vertical_drift = vertical_drift;
++  if (no_height_sensors) {
++    spec.slam.sensors.imu.enabled = false;
++    spec.slam.sensors.barometer.enabled = false;
++  }
+   if (width > 0 && height > 0) {
+     spec.sim.image_width = width;
+     spec.sim.image_height = height;
+diff --git a/strataslam_tools/bench/fusion_ablation.py b/strataslam_tools/bench/fusion_ablation.py
+new file mode 100644
+index 0000000..7f5e382
+--- /dev/null
++++ b/strataslam_tools/bench/fusion_ablation.py
+@@ -0,0 +1,141 @@
++"""Fusion ablation: S07 and S11 with several seeds and the three formulations.
++
++Runs the C++ ``strataslam_fusion_ablation`` tool (SLAM once per seed, then ``lie4``, ``se3soft`` and
++``euler`` on identical inputs) and prints a Markdown table with the mean and standard deviation of the
++4-DoF error, the fusion time and the convergence rate. Asserted: every formulation converges without NaN
++(spec 12.5). How often ``lie4`` meets the S07/S11 thresholds is reported; the thresholds themselves are
++gated per seed by the multi-seed acceptance of the scenarios (ADR-0035). The comparison between
++formulations is an experimental result, not an assertion.
++"""
++
++from __future__ import annotations
++
++import argparse
++import json
++import statistics
++import subprocess
++import sys
++from concurrent.futures import ThreadPoolExecutor
++from dataclasses import dataclass, field
++from pathlib import Path
++
++FORMULATIONS = ("lie4", "se3soft", "euler")
++THRESHOLDS = {"S07": (0.10, 1.0), "S11": (0.10, 1.0)}  # (metres, degrees)
++
++
++@dataclass
++class Cell:
++    trans: list[float] = field(default_factory=list)
++    rot: list[float] = field(default_factory=list)
++    seconds: list[float] = field(default_factory=list)
++    converged: int = 0
++    total: int = 0
++    nonfinite: int = 0
++
++
++def parse_lines(lines: list[str]) -> dict[tuple[str, str], Cell]:
++    cells: dict[tuple[str, str], Cell] = {}
++    for line in lines:
++        line = line.strip()
++        if not line.startswith("{"):
++            continue
++        rec = json.loads(line)
++        cell = cells.setdefault((rec["scenario"], rec["formulation"]), Cell())
++        cell.total += 1
++        ok = bool(rec["converged"]) and bool(rec["finite"])
++        cell.converged += ok
++        cell.nonfinite += not rec["finite"]
++        if ok:
++            cell.trans.append(float(rec["trans_err_m"]))
++            cell.rot.append(float(rec["rot_err_deg"]))
++            cell.seconds.append(float(rec["seconds"]))
++    return cells
++
++
++def _ms(values: list[float]) -> str:
++    if not values:
++        return "n/a"
++    sd = statistics.stdev(values) if len(values) > 1 else 0.0
++    return f"{statistics.mean(values):.4f} ± {sd:.4f}"
++
++
++def to_markdown(cells: dict[tuple[str, str], Cell]) -> str:
++    rows = [
++        "| Scenario | Formulation | 4-DoF translation (m) | 4-DoF rotation (deg) | Optimization time (ms) | Converged |",
++        "| --- | --- | --- | --- | --- | --- |",
++    ]
++    for (scen, form), c in sorted(cells.items(), key=lambda kv: (kv[0][0], FORMULATIONS.index(kv[0][1]))):
++        ms = [s * 1e3 for s in c.seconds]
++        rows.append(
++            f"| {scen} | {form} | {_ms(c.trans)} | {_ms(c.rot)} | {_ms(ms)} | {c.converged}/{c.total} |"
++        )
++    return "\n".join(rows) + "\n"
++
++
++def check(cells: dict[tuple[str, str], Cell]) -> list[str]:
++    """Assertions: no NaN anywhere and every run converged."""
++    problems = []
++    for (scen, form), c in cells.items():
++        if c.nonfinite:
++            problems.append(f"{scen}/{form}: {c.nonfinite} non-finite result(s)")
++        if c.converged != c.total:
++            problems.append(f"{scen}/{form}: only {c.converged}/{c.total} runs converged")
++    return problems
++
++
++def threshold_rates(cells: dict[tuple[str, str], Cell]) -> list[str]:
++    """On how many seeds ``lie4`` meets the S07/S11 thresholds (reported, not asserted here)."""
++    lines = []
++    for scen, (tmax, rmax) in THRESHOLDS.items():
++        lie = cells.get((scen, "lie4"))
++        if lie is None or not lie.trans:
++            continue
++        ok = sum(1 for t, r in zip(lie.trans, lie.rot, strict=True) if t <= tmax and r <= rmax)
++        lines.append(f"{scen}/lie4 meets {tmax} m and {rmax} deg on {ok}/{len(lie.trans)} seeds")
++    return lines
++
++
++def main() -> int:
++    ap = argparse.ArgumentParser(description=__doc__)
++    ap.add_argument("--tool", type=Path, help="strataslam_fusion_ablation executable")
++    ap.add_argument("--input", type=Path, nargs="*", default=[], help="tabulate these JSONL records instead of running the tool")
++    ap.add_argument("--scenarios", nargs="+", default=["S07", "S11"])
++    ap.add_argument("--seeds", type=int, default=20)
++    ap.add_argument("--first-seed", type=int, default=1)
++    ap.add_argument("--out", type=Path, default=None, help="write the Markdown table here")
++    ap.add_argument("--json", type=Path, default=None, help="write the raw records here")
++    ap.add_argument("--jobs", type=int, default=1, help="seeds run in parallel (one tool process per seed)")
++    args = ap.parse_args()
++
++    lines: list[str] = []
++    for path in args.input:
++        lines += path.read_text().splitlines()
++    if not args.input and not args.tool:
++        ap.error("--tool or --input is required")
++    runs = [(scen, seed) for scen in (args.scenarios if not args.input else [])
++            for seed in range(args.first_seed, args.first_seed + args.seeds)]
++
++    def run(job: tuple[str, int]) -> list[str]:
++        proc = subprocess.run([str(args.tool), job[0], str(job[1]), "1"], check=True, capture_output=True, text=True)
++        return proc.stdout.splitlines()
++
++    with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
++        for out in ex.map(run, runs):
++            lines += out
++    cells = parse_lines(lines)
++    table = to_markdown(cells)
++    print(table)
++    if args.out:
++        args.out.write_text(table)
++    if args.json:
++        args.json.write_text("\n".join(line for line in lines if line.startswith("{")) + "\n")
++    for line in threshold_rates(cells):
++        print(line)
++    problems = check(cells)
++    for p in problems:
++        print(f"fusion-ablation: {p}", file=sys.stderr)
++    return 1 if problems else 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/strataslam_tools/pyproject.toml b/strataslam_tools/pyproject.toml
+index cae55fa..58e0a5f 100644
+--- a/strataslam_tools/pyproject.toml
++++ b/strataslam_tools/pyproject.toml
+@@ -29,7 +29,7 @@ line-length = 100
+ 
+ [tool.mypy]
+ strict = true
+-# Tests are not type-annotated; strict checking covers the shipped package.
++# Tests are not type-annotated; strict checking covers the shipped package and bench scripts.
+ exclude = ["tests/"]
+ 
+ [[tool.mypy.overrides]]
+diff --git a/strataslam_tools/strataslam_tools/cli.py b/strataslam_tools/strataslam_tools/cli.py
+index c0f4898..1e65455 100644
+--- a/strataslam_tools/strataslam_tools/cli.py
++++ b/strataslam_tools/strataslam_tools/cli.py
+@@ -77,7 +77,7 @@ def cmd_map(args: argparse.Namespace) -> int:
+ 
+ 
+ def cmd_fuse(args: argparse.Namespace) -> int:
+-    cmd = [_find_tool("strataslam_fuse", "strataslam_core"), args.map_dir]
++    cmd = [_find_tool("strataslam_fuse", "strataslam_core"), args.map_dir, "--formulation", args.formulation]
+     if args.anchors:
+         cmd += ["--anchors", args.anchors]
+     if args.floor_height_prior is not None:
+@@ -233,6 +233,7 @@ def build_parser() -> argparse.ArgumentParser:
+ 
+     f = sub.add_parser("fuse", help="offline floor fusion of a saved map")
+     f.add_argument("map_dir")
++    f.add_argument("--formulation", choices=["lie4", "se3soft", "euler"], default="lie4")
+     f.add_argument("--anchors")
+     f.add_argument("--floor-height-prior", type=float, default=None)
+     f.add_argument("--same-level", help='floors confirmed to be one level, e.g. "2,3" or "2,3;0,4" (docs/user/fusion.md)')
+diff --git a/strataslam_tools/tests/test_cli_tools.py b/strataslam_tools/tests/test_cli_tools.py
+index 1b3b830..371ee23 100644
+--- a/strataslam_tools/tests/test_cli_tools.py
++++ b/strataslam_tools/tests/test_cli_tools.py
+@@ -103,7 +103,7 @@ def test_eval_on_a_tiny_map(tmp_path: Path, capsys: pytest.CaptureFixture[str])
+ 
+ def test_parser_covers_every_command() -> None:
+     p = cli.build_parser()
+-    for argv in (["doctor", "p.yaml", "--bag", "b", "--json"], ["map", "p.yaml"], ["fuse", "m", "--anchors", "a.yaml"],
++    for argv in (["doctor", "p.yaml", "--bag", "b", "--json"], ["map", "p.yaml"], ["fuse", "m", "--formulation", "euler", "--anchors", "a.yaml"],
+                  ["export", "m", "--format", "pcd"], ["eval", "m", "--gt", "g"], ["vocab", "train", "imgs", "--out", "v.bin"]):
+         assert p.parse_args(argv).command == argv[0]
+     assert p.parse_args(["export", "m"]).format == "pcd"  # PCD unless asked otherwise
+diff --git a/strataslam_tools/tests/test_fusion_ablation.py b/strataslam_tools/tests/test_fusion_ablation.py
+new file mode 100644
+index 0000000..7922e4d
+--- /dev/null
++++ b/strataslam_tools/tests/test_fusion_ablation.py
+@@ -0,0 +1,68 @@
++"""The ablation script's parsing, table and CI checks, on canned tool output."""
++
++import importlib.util
++import json
++import sys
++from pathlib import Path
++
++REPO = Path(__file__).resolve().parents[2]
++spec = importlib.util.spec_from_file_location("fusion_ablation", REPO / "strataslam_tools" / "bench" / "fusion_ablation.py")
++assert spec and spec.loader
++fa = importlib.util.module_from_spec(spec)
++sys.modules["fusion_ablation"] = fa
++spec.loader.exec_module(fa)
++
++
++def rec(scen: str, seed: int, form: str, trans: float, rot: float, ok: bool = True, finite: bool = True) -> str:
++    return json.dumps(
++        {"scenario": scen, "seed": seed, "formulation": form, "converged": ok, "finite": finite,
++         "trans_err_m": trans, "rot_err_deg": rot, "seconds": 0.002}
++    )
++
++
++def test_table_and_checks_on_clean_output() -> None:
++    lines = [rec("S07", s, f, 0.05 + 0.01 * s, 0.3) for s in range(3) for f in fa.FORMULATIONS]
++    cells = fa.parse_lines(lines)
++    assert cells[("S07", "lie4")].total == 3
++    md = fa.to_markdown(cells)
++    assert "| S07 | lie4 |" in md and "3/3" in md
++    assert fa.check(cells) == []
++
++
++def test_nan_is_flagged_and_lie4_threshold_rate_is_reported() -> None:
++    lines = [rec("S11", 1, "lie4", 0.3, 0.2), rec("S11", 2, "lie4", 0.05, 0.2),
++             rec("S11", 1, "euler", 0.0, 0.0, ok=True, finite=False)]
++    cells = fa.parse_lines(lines)
++    problems = fa.check(cells)
++    assert any("euler: 1 non-finite" in p for p in problems)
++    assert not any("lie4" in p for p in problems)  # thresholds are gated per seed elsewhere (ADR-0035)
++    assert fa.threshold_rates(cells) == ["S11/lie4 meets 0.1 m and 1.0 deg on 1/2 seeds"]
++
++
++def test_unconverged_runs_are_flagged_and_excluded_from_statistics() -> None:
++    lines = [rec("S07", 1, "se3soft", 0.04, 0.1), rec("S07", 2, "se3soft", 9.9, 9.9, ok=False)]
++    cells = fa.parse_lines(lines)
++    c = cells[("S07", "se3soft")]
++    assert c.converged == 1 and c.total == 2 and c.trans == [0.04]
++    assert any("only 1/2 runs converged" in p for p in fa.check(cells))
++
++
++def _rec(scen: str, form: str, t: float, r: float, s: float = 0.01) -> str:
++    return json.dumps({"scenario": scen, "formulation": form, "seed": 1, "trans_err_m": t, "rot_err_deg": r,
++                       "seconds": s, "converged": True, "finite": True})
++
++
++def test_table_values_are_mean_and_sample_deviation_in_formulation_order() -> None:
++    # Audit AUD-032: a deviation always 0, a median instead of the mean and the row order went unseen.
++    lines = [_rec("S07", form, t, 0.0) for form in ("euler", "se3soft", "lie4") for t in (0.1, 0.2, 0.6)]
++    md = fa.to_markdown(fa.parse_lines(lines))
++    rows = [ln for ln in md.splitlines() if ln.startswith("| S07")]
++    assert [r.split("|")[2].strip() for r in rows] == ["lie4", "se3soft", "euler"]
++    # mean 0.3 (median 0.2), sample standard deviation 0.2646
++    assert "0.3000 ± 0.2646" in rows[0]
++
++
++def test_threshold_is_inclusive() -> None:
++    # A seed exactly at 0.10 m and 1.0 deg meets the S07 threshold ("<=", not "<").
++    cells = fa.parse_lines([_rec("S07", "lie4", 0.10, 1.0), _rec("S07", "lie4", 0.11, 0.5)])
++    assert fa.threshold_rates(cells) == ["S07/lie4 meets 0.1 m and 1.0 deg on 1/2 seeds"]

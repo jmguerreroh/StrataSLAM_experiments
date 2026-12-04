@@ -1,0 +1,51 @@
+name: StrataSLAM + experiment options
+
+# The experiment options applied to the pinned StrataSLAM (the submodule, tag v0.5.1), built and tested as StrataSLAM's
+# own ROS 2 workflow does: a ROS 2 container, colcon build of the five packages, colcon test. Lyrical skips the
+# scenarios' acceptance (Scenario.*), as StrataSLAM's Lyrical workflow does.
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-test:
+    name: ${{ matrix.distro }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: jazzy
+            ctest-args: ""
+          - distro: lyrical
+            ctest-args: --ctest-args -E ^Scenario[.]
+    container: ros:${{ matrix.distro }}
+    env:
+      MAKEFLAGS: -j2
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends git
+      - uses: actions/checkout@v5
+        with:
+          path: src/StrataSLAM_experiments
+          submodules: true
+      - shell: bash
+        run: src/StrataSLAM_experiments/setup.sh
+      - run: src/StrataSLAM_experiments/StrataSLAM/scripts/install_deps.sh ros
+      - shell: bash
+        run: |
+          source /opt/ros/${{ matrix.distro }}/setup.bash
+          colcon build --base-paths src/StrataSLAM_experiments/StrataSLAM --executor sequential \
+            --cmake-args -DCMAKE_BUILD_TYPE=Release
+          test "$(find install -mindepth 1 -maxdepth 1 -type d -name 'strataslam*' | wc -l)" -eq 5
+      - shell: bash
+        run: |
+          source /opt/ros/${{ matrix.distro }}/setup.bash && source install/setup.bash
+          strataslam --help > /dev/null
+          colcon test --event-handlers console_direct+ ${{ matrix.ctest-args }}
+          colcon test-result --verbose

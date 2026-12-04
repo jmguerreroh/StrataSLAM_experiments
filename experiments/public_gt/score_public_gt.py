@@ -16,7 +16,6 @@ from pathlib import Path
 
 import numpy as np
 import yaml
-
 from strataslam_tools import evaluation as ev
 
 
