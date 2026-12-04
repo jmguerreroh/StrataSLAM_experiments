@@ -121,7 +121,7 @@ the same tools: `count_loops.py`, `elevator_loops.py`, `floor_labels.py`, and th
 | RTAB-Map maps | `baselines/run/rtabmap/worker.sh <cores> <domain> <campaign>/rtabmap` (domains 170-173, sharing `queue.txt`: lines `<bag name> <bag> <none\|odom\|imu> <run>`), two more workers by `more_workers.sh` |
 | S-Graphs maps | `baselines/run/sgraphs/convert_bags.sh <summit bags> <converted>`, then `baselines/run/sgraphs/worker.sh 8-13 <campaign>/sgraphs <converted>` and the same on `14-19` (`queue.txt`: lines `<bag name> <run>`) |
 | KISS-SLAM | `baselines/run/kiss/run_all.sh <list> <campaign>/kiss` (lines `<bag name> <bag>`); `run_public.sh <list> <campaign>/kiss/public` |
-| `elevator_identical.csv`, `ramp_roundtrip.csv` | `baselines/build_runs.py <campaign>` |
+| `elevator_identical.csv`, `ramp_roundtrip.csv` | `baselines/build_runs.py <campaign> data/baselines <ablation>` (the last argument adds the StrataSLAM rows with all the sensors, `floors+baro+RGB-D` from the sensor ablation's LWIBC maps and `single+baro+RGB-D` from `<campaign>/strata/E4_LWIBC_single`: the "+ barometer, RGB-D" summary row and the single map of the figure) |
 | `RR_labels.csv` | `baselines/floor_labels_roundtrip.py <campaign>/labels/RR.npz data/baselines/RR_labels.csv` (within `dump_labels.sh`) |
 | RTAB-Map on Odyssey and VBR | `baselines/run/rtabmap_public/worker.sh 2-4 174 <queue> <campaign>/rtabmap_public/runs` (queue lines `<name> <converted>/bag <frame>`), `diag_train0` again with `run_one.sh <bag> os_sensor <out> 174 false` |
 | `public_gt_baselines.csv` | `baselines/score_traj_gt.py data/baselines/public_gt_baselines.csv "KISS-SLAM 0.0.2:<name>:<kiss out>/<name>/slam_output/latest/<bag>_poses_tum.txt:<converted>" ... "RTAB-Map 0.23.13:<name>:<rtabmap_public runs>/<name>/rtabmap.db:<converted>" ...` (KISS-SLAM first, Odyssey before VBR). Run then as one call per system and data set, with the system named `kiss` and `rtab`; merged here with the names and versions, every column kept |
@@ -129,7 +129,8 @@ the same tools: `count_loops.py`, `elevator_loops.py`, `floor_labels.py`, and th
 | The real-data figure (E4) | `fig_real/strata_export.py <ablation>/maps/E4b_LWIBC fused <campaign>/labels/E4.npz strata_E4_LWIBC_fused.npz` (the sensor ablation's LWIBC map of E4, `sensor_ablation.csv`) and `fig_real/strata_export.py <campaign>/strata/E4_LWIBC_single online <campaign>/labels/E4.npz strata_E4_LWIBC_single.npz`, then `CAMPAIGN_DIR=<campaign> fig_real/cand_pair.py fig_real_e4.png strata_E4_LWIBC_fused.npz "StrataSLAM (per-floor maps)" 0/161 strata_E4_LWIBC_single.npz "Single map, same sensors" 113/241` (and the same with `fig_real_e4.pdf`) |
 
 Checks, from the copies in this repository on the original outputs: `build_runs.py` writes `elevator_identical.csv`
-and `ramp_roundtrip.csv` byte-identical; `score_all.sh` gives the per-bag scores of the campaign (E1-E4, RR, coverage)
+and `ramp_roundtrip.csv` byte-identical (without the ablation argument; with it, the same rows followed by the
+all-sensor rows); `table2_summary.py` prints every row of the paper's summary; `score_all.sh` gives the per-bag scores of the campaign (E1-E4, RR, coverage)
 byte-identical; `floor_labels_roundtrip.py` gives `RR_labels.csv` byte-identical; `score_traj_gt.py` gives
 `public_gt_baselines.csv` byte-identical; `strata_export.py` gives both clouds of the figure array-identical, and
 `cand_pair.py` its PNG pixel-identical.
@@ -139,6 +140,6 @@ SHA-256 (`sha256sum` from `experiments/`):
 | File | SHA-256 |
 | --- | --- |
 | `data/baselines/RR_labels.csv` | `34360c1e24125c51501d3ab3f6eecc3d82bf03f3eed4458dcc54d655fb9433c4` |
-| `data/baselines/elevator_identical.csv` | `408813f64968c6271765f0ef5f989c09d5915657fe6efad592c2da9f5268a795` |
+| `data/baselines/elevator_identical.csv` | `d161db890d4ecfe822111bd3a3f0c3c13ff9a8a1365b7a71bf38e66c1865b9c2` |
 | `data/baselines/public_gt_baselines.csv` | `a9736766d9bfea442f689f373280ea6fc099d4fd005a1e7b847fd73687b2ad56` |
-| `data/baselines/ramp_roundtrip.csv` | `15e7762e36fb4a28ecdbc44799090eaa9b6974750774650db00c1febde2c255b` |
+| `data/baselines/ramp_roundtrip.csv` | `bee5ccef2584a64ae8f8ca581bdeb51bda59982e5b7b12fd74c9878e7d00dfdc` |

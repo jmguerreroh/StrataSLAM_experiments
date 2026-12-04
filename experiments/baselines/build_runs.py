@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Per-run CSVs of the identical-floor campaign (2026-12-04), in the format of the experiments' baselines CSVs.
 
-    build_runs.py <campaign dir> [<out dir>]   -> <out dir>/elevator_identical.csv (E1-E4),
-                                                  <out dir>/ramp_roundtrip.csv (RR)
+    build_runs.py <campaign dir> [<out dir> [<ablation dir>]]   -> <out dir>/elevator_identical.csv (E1-E4),
+                                                                   <out dir>/ramp_roundtrip.csv (RR)
 
 <campaign dir> holds the runs (run/ makes them): labels/<bag>.npz and labels/RR_labels.csv (run/dump_labels.sh),
 strata/<bag>_{floors,single} (run/strataslam/), rtabmap/runs/<bag>_<none|odom|imu>_r<n>/rtabmap.db (run/rtabmap/),
@@ -13,6 +13,10 @@ E1-E4 scored by elevator_loops_snap.py (StrataSLAM's online placement; RTAB-Map'
 rtab_fill_poses.sh when rtabmap did not save it; S-Graphs' dump), KISS-SLAM by kiss_elevator.py; RR by count_loops.py
 on floor_labels_roundtrip.py's labels. coverage: span of the map's node stamps over the bag's duration; a run that
 aborts has no row values.
+
+With <ablation dir> (the sensor ablation's output, sensor_ablation.py), the StrataSLAM rows with all the sensors
+(LiDAR, wheels, IMU, barometer, camera) follow: config floors+baro+RGB-D from its maps/<bag>_LWIBC (E3b and E4b are
+the E3 and E4 recordings), and single+baro+RGB-D from strata/E4_LWIBC_single (E4 as one map with the same sensors).
 """
 import csv
 import io
@@ -28,6 +32,9 @@ import count_loops as cl
 
 H = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None  # the campaign dir
 OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else HERE.parent / "data" / "baselines"
+ABL = Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else None  # the sensor ablation's dir
+ABL_MAP = {"E1": "E1", "E2": "E2", "E3": "E3b", "E4": "E4b", "RR": "RR"}
+ALL = "+baro+RGB-D"
 BAGS = {"E1": "summit_20261130_101934_E1", "E2": "summit_20261201_114831_E2", "E3": "summit_20261203_120119_E3",
         "E4": "summit_20261203_113920_E4", "RR": "summit_20261202_161738"}
 CFG = {"none": "ICP", "odom": "ICP+wheels", "imu": "ICP+IMU"}
@@ -61,6 +68,29 @@ def maps(bag):
     return out
 
 
+def all_sensor_maps(bag):
+    if ABL is None:
+        return []
+    out = [("StrataSLAM 0.5.0", "floors" + ALL, 1, str(ABL / "maps" / f"{ABL_MAP[bag]}_LWIBC"))]
+    if bag == "E4":
+        out.append(("StrataSLAM 0.5.0", "single" + ALL, 1, "strata/E4_LWIBC_single"))
+    return out
+
+
+def elevator_row(bag, system, cfg, r, m):
+    s = run("elevator_loops_snap.py", f"labels/{bag}.npz", m)[0]
+    lv = [s[k] for k in s if k.startswith("level")]
+    return {"bag": BAGS[bag], "system": system, "config": cfg, "run": r, "nodes": s["nodes"], "loops": s["loops"],
+            "cross_floor": s["cross_floor"], "pairs": s["pairs"], "coverage": coverage(bag, stamps_of(H / m)),
+            "level_heights_m": " ".join(lv)}
+
+
+def roundtrip_row(system, cfg, r, m):
+    s = run("count_loops_rt.py", "labels/RR_labels.csv", m)[0]
+    return {"bag": BAGS["RR"], "system": system, "config": cfg, "run": r, **{k: s[k] for k in s if k != "map"},
+            "coverage": coverage("RR", stamps_of(H / m))}
+
+
 def kiss_row(bag):
     run_dir = H / "kiss" / bag / "slam_output" / "latest"
     if not (run_dir / "trajectory.g2o").exists():
@@ -75,11 +105,7 @@ def main():
     rows = []
     for bag in ("E1", "E2", "E3", "E4"):
         for system, cfg, r, m in maps(bag):
-            s = run("elevator_loops_snap.py", f"labels/{bag}.npz", m)[0]
-            lv = [s[k] for k in s if k.startswith("level")]
-            rows.append({"bag": BAGS[bag], "system": system, "config": cfg, "run": r, "nodes": s["nodes"],
-                         "loops": s["loops"], "cross_floor": s["cross_floor"], "pairs": s["pairs"],
-                         "coverage": coverage(bag, stamps_of(H / m)), "level_heights_m": " ".join(lv)})
+            rows.append(elevator_row(bag, system, cfg, r, m))
         d, _ = kiss_row(bag)
         if d is None:
             rows.append({"bag": BAGS[bag], "system": "KISS-SLAM 0.0.2", "config": "LiDAR", "run": 1})
@@ -90,6 +116,8 @@ def main():
                          "loops": s["loops"], "cross_floor": s["cross_floor"], "pairs": s["pairs"],
                          "coverage": coverage(bag, t),
                          "level_heights_m": " ".join(s[k] for k in s if k.startswith("level"))})
+    for bag in ("E1", "E2", "E3", "E4"):
+        rows += [elevator_row(bag, *a) for a in all_sensor_maps(bag)]
     keys = ["bag", "system", "config", "run", "nodes", "loops", "cross_floor", "pairs", "coverage", "level_heights_m"]
     with open(OUT / "elevator_identical.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=keys)
@@ -97,9 +125,7 @@ def main():
         w.writerows(rows)
     rr = []
     for system, cfg, r, m in maps("RR"):
-        s = run("count_loops_rt.py", "labels/RR_labels.csv", m)[0]
-        rr.append({"bag": BAGS["RR"], "system": system, "config": cfg, "run": r, **{k: s[k] for k in s if k != "map"},
-                   "coverage": coverage("RR", stamps_of(H / m))})
+        rr.append(roundtrip_row(system, cfg, r, m))
     d, _ = kiss_row("RR")
     p = np.loadtxt(next(d.glob("*_poses_tum.txt")))
     lab = list(csv.DictReader((H / "labels" / "RR_labels.csv").read_text().splitlines()))
@@ -109,6 +135,7 @@ def main():
     rr.append({"bag": BAGS["RR"], "system": "KISS-SLAM 0.0.2", "config": "LiDAR", "run": 1, "nodes": len(p), "loops": 0,
                "cross_floor": 0, "with_between": 0, "cross_rate": "", "gap_m": f"{gap:.2f}",
                "gap_truth_m": rr[0]["gap_truth_m"], "coverage": coverage("RR", p[:, 0])})
+    rr += [roundtrip_row(*a) for a in all_sensor_maps("RR")]
     with open(OUT / "ramp_roundtrip.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rr[0]))
         w.writeheader()

@@ -17,7 +17,9 @@ from pathlib import Path
 
 FLOOR = 3.92
 B = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent / "data" / "baselines"
-SYS = [("StrataSLAM 0.5.0", "floors", "StrataSLAM"), ("StrataSLAM 0.5.0", "single", "\\quad single map"),
+SYS = [("StrataSLAM 0.5.0", "floors", "StrataSLAM"),
+       ("StrataSLAM 0.5.0", "floors+baro+RGB-D", "\\quad + barometer, RGB-D"),
+       ("StrataSLAM 0.5.0", "single", "\\quad single map"),
        ("RTAB-Map 0.23.13", "ICP", "RTAB-Map, ICP"), ("RTAB-Map 0.23.13", "ICP+wheels", "\\quad + wheels"),
        ("RTAB-Map 0.23.13", "ICP+IMU", "\\quad + IMU"), ("KISS-SLAM 0.0.2", "LiDAR", "KISS-SLAM"),
        ("S-Graphs 2.0", None, "S-Graphs~2.0")]
