@@ -1,19 +1,19 @@
 # Elevator-VIGS (arXiv 2609.23491 v1) Table 9b, simulated sequences, ATE RMSE [cm], Sim(3) alignment on the whole trajectory ("F" = failed).
-# StrataSLAM: final_evigs batch, keyframes; Sim(3) as theirs and SE(3) as in our paper. Transcribed 2026-11-14.
+# StrataSLAM: StrataSLAM 0.5.0 (StrataSLAM_experiments 058217d) (../evigs_results.csv), keyframes; Sim(3) as theirs and SE(3) as in our paper. Transcribed 2026-11-14, StrataSLAM columns 2026-12-04.
 seq,strataslam_sim3,strataslam_se3,elevator_vigs,elevator_lio,ultrafusion_lio,ct_lio,fast_lio2,ultrafusion_vio,vins_mono
-Office1-E,15.6,15.6,13,6.4,129,157,155,16,6.9
-Office1-M,24.9,25.0,13,F,F,616,605,179,79
-Office1-H,48.0,52.2,76,F,1340,1450,1440,172,356
-Office2-E,8.2,8.2,8.2,12,194,129,119,8.8,8.3
-Office2-M,36.5,44.3,17,F,568,571,522,90,29
-Office2-H,23.6,25.0,12,1270,1130,1260,F,164,376
-Mall-E,9.3,11.5,12,5.2,190,167,157,8.4,6.7
-Mall-M,37.7,38.5,26,F,F,856,901,159,84
-Mall-H,22.0,25.8,65,F,2130,2040,2040,43,816
-Factory-E,13.3,13.9,11,3.8,140,237,239,82,17
-Factory-M,59.7,69.2,88,15,911,916,931,363,830
-Factory-H,72.3,113.2,60,F,1920,2130,2140,974,867
-Office1-Walk,46.3,46.3,7.8,0.5,0.8,0.6,0.6,21,15
-Office2-Walk,41.0,41.0,2.4,0.9,1.0,1.0,1.0,65,28
-Mall-Walk,55.9,55.9,3.6,1.0,1.1,1.1,1.0,33,37
-Factory-Walk,68.3,68.6,6.5,1.0,1.1,1.0,1.0,20,12
+Office1-E,9.6,9.8,13,6.4,129,157,155,16,6.9
+Office1-M,45.3,46.5,13,F,F,616,605,179,79
+Office1-H,17.0,18.7,76,F,1340,1450,1440,172,356
+Office2-E,13.9,14.4,8.2,12,194,129,119,8.8,8.3
+Office2-M,20.4,23.4,17,F,568,571,522,90,29
+Office2-H,19.0,22.1,12,1270,1130,1260,F,164,376
+Mall-E,9.6,11.9,12,5.2,190,167,157,8.4,6.7
+Mall-M,30.9,35.4,26,F,F,856,901,159,84
+Mall-H,25.6,34.7,65,F,2130,2040,2040,43,816
+Factory-E,12.6,12.7,11,3.8,140,237,239,82,17
+Factory-M,21.2,25.5,88,15,911,916,931,363,830
+Factory-H,68.1,131.2,60,F,1920,2130,2140,974,867
+Office1-Walk,15.7,15.7,7.8,0.5,0.8,0.6,0.6,21,15
+Office2-Walk,10.5,10.5,2.4,0.9,1.0,1.0,1.0,65,28
+Mall-Walk,9.1,9.3,3.6,1.0,1.1,1.1,1.0,33,37
+Factory-Walk,44.4,44.6,6.5,1.0,1.1,1.0,1.0,20,12

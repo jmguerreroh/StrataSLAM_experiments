@@ -1,0 +1,31 @@
+bag,system,config,run,nodes,loops,cross_floor,with_between,cross_rate,gap_m,gap_truth_m
+prueba_00,StrataSLAM 0.5.0,floors,1,1089,25,0,0,0.000,1.35,4.30
+prueba_00,StrataSLAM 0.5.0,single,1,1090,29,1,0,0.034,-0.02,4.30
+prueba_00,RTAB-Map 0.23.13,ICP+IMU,1,404,37,0,0,0.000,5.44,4.30
+prueba_00,RTAB-Map 0.23.13,ICP+IMU,2,395,35,0,0,0.000,5.89,4.30
+prueba_00,RTAB-Map 0.23.13,ICP+IMU,3,395,38,0,0,0.000,5.14,4.30
+prueba_00,RTAB-Map 0.23.13,ICP,1,410,36,0,0,0.000,-1.64,4.30
+prueba_00,RTAB-Map 0.23.13,ICP,2,408,38,0,0,0.000,0.65,4.30
+prueba_00,RTAB-Map 0.23.13,ICP,3,400,37,0,0,0.000,-0.14,4.30
+prueba_00,RTAB-Map 0.23.13,ICP+wheels,1,409,37,0,0,0.000,1.09,4.30
+prueba_00,RTAB-Map 0.23.13,ICP+wheels,2,408,35,0,0,0.000,-0.35,4.30
+prueba_00,RTAB-Map 0.23.13,ICP+wheels,3,400,37,0,0,0.000,-0.41,4.30
+prueba_03,StrataSLAM 0.5.0,floors,1,1090,28,0,0,0.000,3.78,3.85
+prueba_03,StrataSLAM 0.5.0,single,1,1091,28,1,0,0.036,-0.07,3.85
+prueba_03,RTAB-Map 0.23.13,ICP+IMU,1,310,35,0,0,0.000,4.57,3.85
+prueba_03,RTAB-Map 0.23.13,ICP+IMU,2,318,36,0,0,0.000,3.91,3.85
+prueba_03,RTAB-Map 0.23.13,ICP+IMU,3,316,34,0,0,0.000,4.20,3.85
+prueba_03,RTAB-Map 0.23.13,ICP,1,325,33,0,0,0.000,3.60,3.85
+prueba_03,RTAB-Map 0.23.13,ICP,2,328,35,0,0,0.000,2.93,3.85
+prueba_03,RTAB-Map 0.23.13,ICP,3,318,30,0,0,0.000,3.01,3.85
+prueba_03,RTAB-Map 0.23.13,ICP+wheels,1,317,30,0,0,0.000,3.49,3.85
+prueba_03,RTAB-Map 0.23.13,ICP+wheels,2,322,33,0,0,0.000,3.38,3.85
+prueba_03,RTAB-Map 0.23.13,ICP+wheels,3,310,30,0,0,0.000,3.41,3.85
+prueba_00,KISS-SLAM 0.0.2,LiDAR,1,5038,0,0,0,,-2.66,4.30
+prueba_03,KISS-SLAM 0.0.2,LiDAR,1,4036,0,0,0,,2.71,3.85
+prueba_00,S-Graphs 2.0 7626be8,LiDAR,1,147,2,0,0,0.000,3.49,4.30
+prueba_00,S-Graphs 2.0 7626be8,LiDAR,2,147,2,0,0,0.000,2.46,4.30
+prueba_00,S-Graphs 2.0 7626be8,LiDAR,3,147,2,0,0,0.000,2.95,4.30
+prueba_03,S-Graphs 2.0 7626be8,LiDAR,1,150,4,2,0,0.500,1.43,3.85
+prueba_03,S-Graphs 2.0 7626be8,LiDAR,2,150,4,2,0,0.500,1.63,3.85
+prueba_03,S-Graphs 2.0 7626be8,LiDAR,3,150,4,1,0,0.250,0.98,3.85

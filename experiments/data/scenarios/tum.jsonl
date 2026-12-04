@@ -1,0 +1,2 @@
+{"sequence": "/home/jmguerrero/ros2/ros2_ws/strataslam_ws/datasets/rgbd_dataset_freiburg1_xyz", "frames": 798, "tracked": 798, "ate_rmse": 0.01427, "ate_max": 0.05505}
+{"sequence": "/home/jmguerrero/ros2/ros2_ws/strataslam_ws/datasets/rgbd_dataset_freiburg2_xyz", "frames": 3669, "tracked": 3669, "ate_rmse": 0.01519, "ate_max": 0.03255}

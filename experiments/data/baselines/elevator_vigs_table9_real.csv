@@ -1,20 +1,20 @@
 # Elevator-VIGS (arXiv 2609.23491 v1) Table 9a, real sequences, vertical error [cm] as printed ("F" = failed).
-# StrataSLAM: final_evigs batch (HEAD 26db6e1 build), scored with their D.1 rule (median inside the window, else nearest pose within 5 s)
-# and with ours (window padded 3 s). Transcribed 2026-11-14; FAST-LIVO2 row omitted (extraction ambiguous).
-kind,seq,strataslam_their_protocol,strataslam_pad3s,elevator_vigs,mindslam,elevator_lio,elevator_lio_dagger,ultrafusion_lio,ct_lio,fast_lio2
-one-way,Office1,50.7,51.2,105,41,90,F,1390,1410,F
-one-way,Office2,58.0,115.8,56,54,F,F,1580,1600,F
-one-way,Station1,60.2,92.5,78,2.2,F,F,26,218,F
-one-way,Residential1,0.3,29.1,23,153,41,131,1940,1980,1980
-one-way,Residential2,131.8,120.5,105,547,F,F,4990,4990,F
-one-way,Campus1,32.1,43.4,31,43,13,8770,1270,1280,F
-one-way,Campus2,101.1,123.1,21,359,F,F,1500,1510,F
-one-way,Campus3,58.6,80.3,9.4,84,30,1940,1590,1600,F
-round-trip,Office3,33.8,20.7,0.3,10,33,F,47,40,F
-round-trip,Office4,0.8,11.6,1.3,0.8,81,60,1480,1470,F
-round-trip,Station2,62.2,100.1,22,0.2,F,F,545,296,F
-round-trip,Station3,103.4,110.6,174,0.4,121,F,664,F,F
-round-trip,Residential3,19.8,37.1,4.4,20,F,F,0.7,161,F
-round-trip,Campus4,17.0,52.6,0.3,0.0,F,67,432,463,F
-round-trip,Campus5,104.2,88.7,0.1,0.5,F,F,928,638,F
-round-trip,Campus6,226.6,250.8,0.5,250,F,F,154,344,F
+# StrataSLAM: StrataSLAM 0.5.0 (StrataSLAM_experiments 058217d), ../evigs_results.csv, scored with their D.1 rule (median inside the window, else
+# nearest pose within 5 s). Transcribed 2026-11-14, StrataSLAM column 2026-12-04; FAST-LIVO2 row omitted (extraction ambiguous).
+kind,seq,strataslam_their_protocol,elevator_vigs,mindslam,elevator_lio,elevator_lio_dagger,ultrafusion_lio,ct_lio,fast_lio2
+one-way,Office1,24.4,105,41,90,F,1390,1410,F
+one-way,Office2,55.8,56,54,F,F,1580,1600,F
+one-way,Station1,56.4,78,2.2,F,F,26,218,F
+one-way,Residential1,54.1,23,153,41,131,1940,1980,1980
+one-way,Residential2,40.3,105,547,F,F,4990,4990,F
+one-way,Campus1,8.3,31,43,13,8770,1270,1280,F
+one-way,Campus2,14.0,21,359,F,F,1500,1510,F
+one-way,Campus3,19.2,9.4,84,30,1940,1590,1600,F
+round-trip,Office3,119.1,0.3,10,33,F,47,40,F
+round-trip,Office4,16.7,1.3,0.8,81,60,1480,1470,F
+round-trip,Station2,11.5,22,0.2,F,F,545,296,F
+round-trip,Station3,35.4,174,0.4,121,F,664,F,F
+round-trip,Residential3,34.5,4.4,20,F,F,0.7,161,F
+round-trip,Campus4,3.3,0.3,0.0,F,67,432,463,F
+round-trip,Campus5,105.2,0.1,0.5,F,F,928,638,F
+round-trip,Campus6,24.0,0.5,250,F,F,154,344,F
