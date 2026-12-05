@@ -1,22 +1,16 @@
 # Provenance of `data/`
 
-Every file of `data/` but `public_gt.csv`, `sensitivity.csv` ([below](#sensitivity-to-the-thresholds-2026-12-0405)) and the files of the [comparison with other systems](#other-systems-on-identical-floors-and-public-data-2026-12-04) was produced on 2026-12-03/04 by the code of commit `c244d71` of this repository (the parent of
-the commit that added this file), which is StrataSLAM 0.5.0 (`5399cf1`) merged in `058217d` with this fork's
-evaluation code. The C++ was built once at `058217d` (`colcon build --symlink-install --cmake-args
--DCMAKE_BUILD_TYPE=Release`); `c244d71` adds only Python under `experiments/` (`sensor_ablation.py`, `summit/`, a
-profile, and `export_real_collapse.py` taking the box as an argument), which ran from the working tree before it was
-committed, with the same behaviour (its later edits are lint fixes; two maps of the ablation scored again give the same
-numbers to the last digit).
+Every file of `data/` is StrataSLAM 0.6.0's: the submodule `StrataSLAM/` at v0.6.0 (`addd7ba`) with
+`patches/experiment_options.patch`, as `../setup.sh` leaves it, built once (`colcon build --symlink-install
+--cmake-args -DCMAKE_BUILD_TYPE=Release`; its 536 tests pass). On 2026-12-05 that build produced, by the commands
+below, `evigs_results.csv`, `evigs_transitions.csv`, `evigs_results_no_accel_bias.csv`, `sensor_ablation.csv`,
+`real_prueba0{0,3}_*`, `height_gate.csv`, `public_gt.csv`, `scenarios/` but `tum.jsonl`, `kitti.json` and
+`benchmarks.json`, and StrataSLAM's rows of `baselines/` but those of `single_level.csv`.
 
-Later commits change none of those files and no result; the one that adds `public_gt.csv` says below how it was made. `e5efaad` writes the fusion ablation's factors against StrataSLAM's GTSAM
-compatibility names, so that they build on ROS 2 Lyrical (GTSAM 4.3) as well; on Jazzy they compile to the same code.
-
-The commits cited here belong to the time this repository was a fork of StrataSLAM. Since the commit after `71a7cbc` it
-holds only the evaluation: StrataSLAM is the submodule `StrataSLAM/` pinned to v0.5.1 and the evaluation code is
-`patches/experiment_options.patch`; v0.5.1 with the patch is, outside `experiments/` and the CI, file for file the
-tree of `71a7cbc`, so the code that produced these data is unchanged.
-StrataSLAM 0.5.1 (`49758f5`), merged after it, only fixes 0.5.0's clang-tidy findings in the floor stacking search
-(the same maps). The paper's sensor ablation calls `E3b` and `E4b` E3 and E4.
+`sensitivity.csv`, `scenarios/tum.jsonl`, `kitti.json`, `benchmarks.json` and StrataSLAM's rows of
+`baselines/single_level.csv` were not run again: 0.6.0's one change to mapping (StrataSLAM's ADR-0095) acts only on
+a ride the barometer measured, and none of those runs has a barometer. The paper's sensor ablation calls `E3b` and
+`E4b` E3 and E4.
 
 Machine: Intel Core i9-13900H (20 threads), 64 GB, Ubuntu 24.04.5, kernel 6.8, ROS 2 Jazzy (rosbag2 0.26.11),
 GTSAM 4.2.0, GCC 13.3, Python 3.12 (NumPy 1.26.4, SciPy 1.11.4). Every run offline (rosbag or simulator), one
@@ -32,17 +26,17 @@ thread, fixed seeds, one `ROS_DOMAIN_ID` per run; at most six runs at a time, at
 | `scenarios/` | `scripts/make_results.sh <colcon build> <datasets> <out> 6` with `STRATASLAM_RESULTS_STEPS=1,2,3,4`, then `... 1` with `5,6,7` (TUM, KITTI, benchmarks); `kitti.json` and `tum.jsonl` are StrataSLAM's own evaluation, `single_level.csv` the same trajectories through evo |
 | `baselines/elevator_vigs_table9_*.csv` | the other methods from Table 9 of arXiv 2609.23491; StrataSLAM's columns from `evigs_results.csv` |
 | `baselines/real_collapse.csv`, `elevator_collapse.csv`, `single_level.csv` | StrataSLAM's rows from the runs above (the elevator bag mapped as `prueba_00`); the other systems' rows from the authors' earlier runs, named with their versions |
-| `public_gt.csv` | produced on 2026-12-04, after the files above, by the build at `e5efaad` (`058217d` with the Lyrical fix, the same code on Jazzy): Odyssey's four car park sequences converted with `public_gt/odyssey_to_rosbag.py` and mapped with `profiles/odyssey_car.yaml`, then `strataslam fuse <map>`; VBR's `diag_train0` converted with `public_gt/vbr_to_rosbag.sh` and mapped with `profiles/vbr_diag.yaml`; `ros2 launch strataslam_ros strataslam.launch.py profile:=<profile> bag:=<converted>/bag`, then `public_gt/score_public_gt.py data/public_gt.csv <name>:<map>:<converted> ...` |
+| `public_gt.csv` | Odyssey's four car park sequences converted with `public_gt/odyssey_to_rosbag.py` and mapped with `profiles/odyssey_car.yaml`, then `strataslam fuse <map>`; VBR's `diag_train0` converted with `public_gt/vbr_to_rosbag.sh` and mapped with `profiles/vbr_diag.yaml`; `ros2 launch strataslam_ros strataslam.launch.py profile:=<profile> bag:=<converted>/bag`, then `public_gt/score_public_gt.py data/public_gt.csv <name>:<map>:<converted> ...` |
 
 SHA-256 (`sha256sum` from `experiments/`):
 
 | File | SHA-256 |
 | --- | --- |
-| `data/baselines/elevator_collapse.csv` | `b2d675c979aedecc03ec119a6308d2507e8d514d1567e1019aedf26b2a9e2035` |
-| `data/baselines/elevator_vigs_table9_real.csv` | `94415ed6e2e1b6ce60102f3a1648b5841cf73d841c61121204c918018288c9d3` |
-| `data/baselines/elevator_vigs_table9_sim.csv` | `b5921ba1af02a6042457b8fcd1694d6b07bdd6daf94df155373639cf4c5daa8b` |
-| `data/baselines/real_collapse.csv` | `716f3bba8863c84e973b915e6a3651ee7444e166f1c4729275ff5565177d1875` |
-| `data/baselines/single_level.csv` | `4cd5b1b963af3a349d587feec8766d15cea4541c4378b4f3ae69a14698e34a48` |
+| `data/baselines/elevator_collapse.csv` | `6de846995d3137e043ef10b47eb2b0777d5337f4c752e70ea272cf940522977a` |
+| `data/baselines/elevator_vigs_table9_real.csv` | `fca6dfcf424c1ab704daf2f668fa008026a459255d01c4e506bade56fce9fc34` |
+| `data/baselines/elevator_vigs_table9_sim.csv` | `5d0131f07569eff21e85abecb532eb4e24fa80ba6c0c694106c7754c6b4e3ce4` |
+| `data/baselines/real_collapse.csv` | `f8db580423b1a52d788116f8a14c5d718fb21e9d3c07f1ac900bcc487cde1213` |
+| `data/baselines/single_level.csv` | `eeae62c1a793d3fc40c66b033aa36dfa6aba0a1a6c57cea73a0f1ae30dad8021` |
 | `data/evigs_results.csv` | `41d480c565cf7652919d94d92c663b0148836338f24da3b1c7f54cd14660a517` |
 | `data/evigs_results_no_accel_bias.csv` | `ac563186f3ad7fb43699287ecc3041a7fa216951415b92a7d76174b75138dafd` |
 | `data/evigs_transitions.csv` | `618c2badb25b794e46d7dfdb33639e44dd0383a410e7f5935380caac39361c1b` |
@@ -52,32 +46,31 @@ SHA-256 (`sha256sum` from `experiments/`):
 | `data/real_prueba00_keyframes.csv` | `72cc6399c282810304f60d0f5f83f9f671fe3135ccdd980db1378eb602f84957` |
 | `data/real_prueba03_cloud.npz` | `d0778d93fcc7baefe965dcd8e7c7666640e6e2eb6d4837cd5bc68731be55c28f` |
 | `data/real_prueba03_keyframes.csv` | `b1445ebf99d403aad61e15a53a9dced0e4260780892007d2b3c6bbe3c34a634a` |
-| `data/scenarios/ablation_scenarios.jsonl` | `4442c608b3184af9f80e002a60e45cc1dc4ddc7fae9361599be1cb2726982a5a` |
-| `data/scenarios/ablation_synthetic.jsonl` | `6476880c06691a7518211a703c6b179cad0a6aa9cba154e2c1d67dbb60e77020` |
+| `data/scenarios/ablation_scenarios.jsonl` | `eeb4147a21ad7642aefe89c4bfb5467295acf247799d06beb8bab59fa910e875` |
+| `data/scenarios/ablation_synthetic.jsonl` | `5ad55044fa7ac3da624800c594892c5155283bf895a9023862a65c20fb34d3be` |
 | `data/scenarios/benchmarks.json` | `a3d923c33fb3b86ecee01d245aedf22cfb76a6759ecf39385717436a35360ff7` |
 | `data/scenarios/kitti.json` | `3c7168a4f23d77a8db4c4c737abf9cefbba710f3569ddb5d0fce773db84d224b` |
 | `data/scenarios/noise_320.jsonl` | `5dee162ea5de80bcae48e5d0ac97ad2e2be9e3708cf2c552410a7f31d206feec` |
 | `data/scenarios/noise_640.jsonl` | `dea09caf150be86e88a2bc417500206d4cf1ec67c1419f5a8ab8e2d6123e6b8b` |
-| `data/scenarios/results.md` | `69028a0f995e30fc7f9fba2ac16494a802a8dd6dc3ad110b3c38f71b4d0cf232` |
+| `data/scenarios/results.md` | `822bae73ee367add305fc1ccb190a8ffb1aa1445c0bb060cc10841af8038b70f` |
 | `data/scenarios/scenarios.md` | `6a6a54f9f2303b4d95b606b62a058cfb4fbfb28285fbf3ed8dc1a04538d40a38` |
 | `data/scenarios/seeds.jsonl` | `7b2642b4fb22f401a9cd850d3b4c03e658930b0edcdc17f17851d4cfe7eb7ed8` |
 | `data/scenarios/tum.jsonl` | `2a06c601e48de7edf38b9d9ed532444c6e7470ec9e827b5929ae3db39ee1a148` |
-| `data/sensor_ablation.csv` | `5351df70914525b5dd64e22cff81e671f4ed42c6a26d5364a9bb3553781196a9` |
+| `data/sensor_ablation.csv` | `1f27ed4994b8be8157731aca2dd2b6531e8719849b0862f682f69a3e911a753f` |
 
-## Other systems on identical floors and public data (2026-12-04)
+## Other systems on identical floors and public data (2026-12-04/05)
 
 `data/baselines/elevator_identical.csv`, `ramp_roundtrip.csv`, `RR_labels.csv` and `public_gt_baselines.csv` were
-produced on 2026-12-04, after the files above, on the same machine, by the scripts now in `baselines/` (run then from
-outside the repository with absolute paths; the copies here take the paths as arguments, and give the same files: see
-Checks). Recordings: the Summit XL bags E1 (`summit_20261130_101934_E1`), E2 (`summit_20261201_114831_E2`), E3
+produced on the same machine by the scripts now in `baselines/`: the other systems' runs on 2026-12-04 (run then
+from outside the repository with absolute paths; the copies here take the paths as arguments, and give the same
+files: see Checks), StrataSLAM's maps and the files themselves on 2026-12-05. Recordings: the Summit XL bags E1 (`summit_20261130_101934_E1`), E2 (`summit_20261201_114831_E2`), E3
 (`summit_20261203_120119_E3`) and E4 (`summit_20261203_113920_E4`), identical floors joined by an elevator, and RR
 (`summit_20261202_161738`), a ramp round trip; Odyssey's ParkingGarage1-3 and UndergroundCarPark1 and VBR's
 `diag_train0`, converted as for `public_gt.csv`.
 
 Systems:
 
-- StrataSLAM 0.5.0: the build of this fork used for `public_gt.csv` (`e5efaad`, not rebuilt since), offline, one
-  thread. E1-E4 and RR mapped with `profiles/summit_lidar.yaml` as `multifloor.mode: floors` and `single`
+- StrataSLAM 0.6.0: the build above, offline, one thread, mapped on 2026-12-05. E1-E4 and RR mapped with `profiles/summit_lidar.yaml` as `multifloor.mode: floors` and `single`
   (`baselines/run/strataslam/run_all.sh` writes those profiles, adding only `output.map_dir`); `E4_LWIBC_single` with
   `profiles/summit_lidar_camera_baro.yaml`, `multifloor.mode: single`, `output.fuse_on_save: false`. The rows score
   the online placement of each floor.
@@ -140,9 +133,8 @@ the same tools: `count_loops.py`, `elevator_loops.py`, `floor_labels.py`, and th
 | The per-system summary rows | `baselines/table2_summary.py` (reads `data/baselines/`) |
 | The real-data figure (E4) | `fig_real/strata_export.py <ablation>/maps/E4b_LWIBC fused <campaign>/labels/E4.npz strata_E4_LWIBC_fused.npz` (the sensor ablation's LWIBC map of E4, `sensor_ablation.csv`) and `fig_real/strata_export.py <campaign>/strata/E4_LWIBC_single online <campaign>/labels/E4.npz strata_E4_LWIBC_single.npz`, then `CAMPAIGN_DIR=<campaign> fig_real/cand_pair.py fig_real_e4.png strata_E4_LWIBC_fused.npz "StrataSLAM (per-floor maps)" 0/161 strata_E4_LWIBC_single.npz "Single map, same sensors" 113/241` (and the same with `fig_real_e4.pdf`) |
 
-Checks, from the copies in this repository on the original outputs: `build_runs.py` writes `elevator_identical.csv`
-and `ramp_roundtrip.csv` byte-identical (without the ablation argument; with it, the same rows followed by the
-all-sensor rows; the ORB-SLAM3 rows, added on 2026-12-05, follow them, every earlier row unchanged); `table2_summary.py` prints every row of the paper's summary; `score_all.sh` gives the per-bag scores of the campaign (E1-E4, RR, coverage)
+Checks, from the copies in this repository on the original outputs: `build_runs.py` wrote `elevator_identical.csv`
+and `ramp_roundtrip.csv` as they are here; `table2_summary.py` prints every row of the paper's summary; `score_all.sh` gives the per-bag scores of the campaign (E1-E4, RR, coverage)
 byte-identical; `floor_labels_roundtrip.py` gives `RR_labels.csv` byte-identical; `score_traj_gt.py` gives
 `public_gt_baselines.csv` byte-identical; `strata_export.py` gives both clouds of the figure array-identical, and
 `cand_pair.py` its PNG pixel-identical.
@@ -152,13 +144,13 @@ SHA-256 (`sha256sum` from `experiments/`):
 | File | SHA-256 |
 | --- | --- |
 | `data/baselines/RR_labels.csv` | `34360c1e24125c51501d3ab3f6eecc3d82bf03f3eed4458dcc54d655fb9433c4` |
-| `data/baselines/elevator_identical.csv` | `031ba936c0c93d7466314256bc1fd74878cef86fd0a8a99e3dcd6d62359432dd` |
+| `data/baselines/elevator_identical.csv` | `6866fece11d0557799b8832d58dd2ea0e757f8d6f98fa4a4b9d64a271a7f14d5` |
 | `data/baselines/public_gt_baselines.csv` | `a9736766d9bfea442f689f373280ea6fc099d4fd005a1e7b847fd73687b2ad56` |
-| `data/baselines/ramp_roundtrip.csv` | `ee58b7bdb625c2808a843d4c444f87794e556b21db82cfcae145d35bd91fcd81` |
+| `data/baselines/ramp_roundtrip.csv` | `6b8c564c1307607db77e13d9f737c9cd942bd32ed8e1ca2a08e06375a86d68e7` |
 
 ## Sensitivity to the thresholds (2026-12-04/05)
 
-`data/sensitivity.csv`: `sensitivity/run_all.sh` on the 32 Elevator-VIGS sequences with StrataSLAM v0.5.1 and
+`data/sensitivity.csv`: `sensitivity/run_all.sh` on the 32 Elevator-VIGS sequences with StrataSLAM v0.6.0 and
 `patches/experiment_options.patch` (as `../setup.sh` leaves it) plus `sensitivity/threshold_scales.patch`, built as
 above in a workspace of its own; then `sensitivity/sensitivity_table.py <out> > data/sensitivity.csv`. The patch only
 multiplies five thresholds by the scale in their `STRATA_SENS_*` variable (1 when unset): the base variant gives

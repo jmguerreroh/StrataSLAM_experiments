@@ -42,7 +42,7 @@ CASES = [
 
 def run(build, out, jobs, only):
     runner = Path(build) / "strataslam_sim" / "strataslam_scenario_runner"
-    seeds_py = Path(__file__).resolve().parents[1] / "scripts" / "run_seeds.py"
+    seeds_py = Path(__file__).resolve().parents[1] / "StrataSLAM" / "scripts" / "run_seeds.py"
     for name, scen, seeds, variants in CASES:
         for var, args in variants.items():
             if only and var not in only:

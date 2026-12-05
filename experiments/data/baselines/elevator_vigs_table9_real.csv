@@ -1,6 +1,6 @@
 # Elevator-VIGS (arXiv 2609.23491 v1) Table 9a, real sequences, vertical error [cm] as printed ("F" = failed).
-# StrataSLAM: StrataSLAM 0.5.0 (StrataSLAM_experiments 058217d), ../evigs_results.csv, scored with their D.1 rule (median inside the window, else
-# nearest pose within 5 s). Transcribed 2026-11-14, StrataSLAM column 2026-12-04; FAST-LIVO2 row omitted (extraction ambiguous).
+# StrataSLAM: StrataSLAM 0.6.0, ../evigs_results.csv, scored with their D.1 rule (median inside the window, else
+# nearest pose within 5 s). Transcribed 2026-11-14, StrataSLAM column 2026-12-05; FAST-LIVO2 row omitted (extraction ambiguous).
 kind,seq,strataslam_their_protocol,elevator_vigs,mindslam,elevator_lio,elevator_lio_dagger,ultrafusion_lio,ct_lio,fast_lio2
 one-way,Office1,24.4,105,41,90,F,1390,1410,F
 one-way,Office2,55.8,56,54,F,F,1580,1600,F

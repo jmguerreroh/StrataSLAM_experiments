@@ -62,7 +62,7 @@ def stamps_of(path):
 
 
 def maps(bag):
-    out = [("StrataSLAM 0.5.0", "floors", 1, f"strata/{bag}_floors"), ("StrataSLAM 0.5.0", "single", 1, f"strata/{bag}_single")]
+    out = [("StrataSLAM 0.6.0", "floors", 1, f"strata/{bag}_floors"), ("StrataSLAM 0.6.0", "single", 1, f"strata/{bag}_single")]
     for g in ("none", "odom", "imu"):
         out += [("RTAB-Map 0.23.13", CFG[g], r, f"rtabmap/runs/{bag}_{g}_r{r}/rtabmap.db") for r in (1, 2, 3)]
     out += [("S-Graphs 2.0", "default", r, f"sgraphs/runs/sg_{bag}_r{r}/dump") for r in (1, 2, 3)]
@@ -72,9 +72,9 @@ def maps(bag):
 def all_sensor_maps(bag):
     if ABL is None:
         return []
-    out = [("StrataSLAM 0.5.0", "floors" + ALL, 1, str(ABL / "maps" / f"{ABL_MAP[bag]}_LWIBC"))]
+    out = [("StrataSLAM 0.6.0", "floors" + ALL, 1, str(ABL / "maps" / f"{ABL_MAP[bag]}_LWIBC"))]
     if bag == "E4":
-        out.append(("StrataSLAM 0.5.0", "single" + ALL, 1, "strata/E4_LWIBC_single"))
+        out.append(("StrataSLAM 0.6.0", "single" + ALL, 1, "strata/E4_LWIBC_single"))
     return out
 
 
