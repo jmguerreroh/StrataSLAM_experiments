@@ -38,7 +38,7 @@ redistributed here: only the tools that download or convert them, and the number
 | `data/baselines/elevator_vigs_table9_{real,sim}.csv` | The per-sequence values of the other methods, from Table 9 of the Elevator-VIGS paper (arXiv 2609.23491). |
 | `data/real_prueba03_cloud.npz`, `data/real_prueba03_keyframes.csv` | Output of `export_real_collapse.py` on the bag `prueba_03`. |
 | `data/sensor_ablation.csv` | Output of `sensor_ablation.py` (per sequence, configuration and map, unfused and fused). |
-| `data/sensitivity.csv` | Output of `sensitivity/sensitivity_table.py`: per variant, the Elevator-VIGS errors summed, levels right, sequences changed against the base and the largest change. |
+| `data/sensitivity.csv` | Output of `sensitivity/sensitivity_table.py`: per variant, the Elevator-VIGS errors summed, levels right, sequences changed against the base, the largest change, and the sequences changed by over 1 m or in their number of levels. |
 | `data/evigs_results_no_accel_bias.csv` | `elevator_vigs_batch.py` on the 16 real sequences with `imu.accel_bias: false`. |
 | `data/real_prueba00_*` | Output of `export_real_collapse.py` on the bag `prueba_00`. |
 | `data/scenarios/` | Output of `StrataSLAM/scripts/make_results.sh`: `results.md` and `scenarios.md` (S01-S17 over seeds 1001-1020, camera noise, fusion ablation, real data, runtimes), the per-run JSONL of each part, `kitti.json` and `tum.jsonl` (StrataSLAM's own ATE) and `benchmarks.json`. |

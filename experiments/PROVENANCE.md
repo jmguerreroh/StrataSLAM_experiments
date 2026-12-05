@@ -166,4 +166,4 @@ multiplies five thresholds by the scale in their `STRATA_SENS_*` variable (1 whe
 
 | File | SHA-256 |
 | --- | --- |
-| `data/sensitivity.csv` | `a27bd75053db2680d01aad0c80dbbd7c845f54a49216f972ce3554136edc8f0b` |
+| `data/sensitivity.csv` | `b1e68d10dff6b55485eddb5f6ffb4dd419e97584ae158f12fe4805ba9329ee62` |

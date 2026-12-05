@@ -7,7 +7,8 @@
 patched by threshold_scales.patch and STRATA_SENS_<NAME>=<scale>; `base` is every scale at 1 (it reproduces
 data/evigs_results.csv). Per variant: one-way and round-trip height error (sum of |err| over the real
 sequences), simulated ATE (sum), sequences mapped with their true number of levels (simulated: against the truth;
-real: 2), failed sequences, sequences changed against the base, and the largest change of one sequence's error.
+real: 2), failed sequences, sequences changed against the base, and the largest change of one sequence's error;
+sequences whose error changes by more than 1 m, and whose number of levels changes.
 """
 import csv
 import sys
@@ -27,7 +28,7 @@ def f(r, k):
 
 def summary(rows: dict, base: dict) -> dict:
     s = {"oneway_err_sum": 0.0, "roundtrip_err_sum": 0.0, "sim_ate_sum": 0.0, "levels_ok": 0, "failed": 0,
-         "changed": 0, "max_change_m": 0.0, "max_change_seq": ""}
+         "changed": 0, "max_change_m": 0.0, "max_change_seq": "", "changed_1m": 0, "levels_changed": 0}
     for seq, r in rows.items():
         if r["status"] != "ok":
             s["failed"] += 1
@@ -45,6 +46,8 @@ def summary(rows: dict, base: dict) -> dict:
         if b and (b["levels"] != r["levels"] or b[key] != r[key]):
             s["changed"] += 1
             d = abs(abs(f(r, key)) - abs(f(b, key))) if f(b, key) is not None else float("inf")
+            s["changed_1m"] += d > 1.0
+            s["levels_changed"] += b["levels"] != r["levels"]
             if d > s["max_change_m"]:
                 s["max_change_m"], s["max_change_seq"] = d, seq
     return s
@@ -55,7 +58,7 @@ def main():
     base = load(runs / "base")
     w = csv.writer(sys.stdout)
     cols = ["oneway_err_sum", "roundtrip_err_sum", "sim_ate_sum", "levels_ok", "failed", "changed", "max_change_m",
-            "max_change_seq"]
+            "max_change_seq", "changed_1m", "levels_changed"]
     w.writerow(["variant"] + cols)
     for d in sorted(p for p in runs.iterdir() if (p / "results.csv").exists()):
         s = summary(load(d), base)
