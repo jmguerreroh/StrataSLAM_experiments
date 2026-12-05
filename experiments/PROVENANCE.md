@@ -1,6 +1,6 @@
 # Provenance of `data/`
 
-Every file of `data/` but `public_gt.csv` and the files of the [comparison with other systems](#other-systems-on-identical-floors-and-public-data-2026-12-04) was produced on 2026-12-03/04 by the code of commit `c244d71` of this repository (the parent of
+Every file of `data/` but `public_gt.csv`, `sensitivity.csv` ([below](#sensitivity-to-the-thresholds-2026-12-0405)) and the files of the [comparison with other systems](#other-systems-on-identical-floors-and-public-data-2026-12-04) was produced on 2026-12-03/04 by the code of commit `c244d71` of this repository (the parent of
 the commit that added this file), which is StrataSLAM 0.5.0 (`5399cf1`) merged in `058217d` with this fork's
 evaluation code. The C++ was built once at `058217d` (`colcon build --symlink-install --cmake-args
 -DCMAKE_BUILD_TYPE=Release`); `c244d71` adds only Python under `experiments/` (`sensor_ablation.py`, `summit/`, a
@@ -94,6 +94,17 @@ Systems:
   configuration, offline, cores 0-1. One run per recording; on E1, E2 and E4 it aborts soon after an elevator ride, while
   validating a loop closure (Open3D: "Source and/or Target pointcloud is empty"), which the CSV keeps as a row
   without values.
+- ORB-SLAM3 1.0 (`4452a3c`), RGB-D, in Docker (`baselines/run/orbslam3/`, Ubuntu 22.04, Eigen 3.4, Pangolin 0.8,
+  built without upstream's `-march=native`, which crashed it as the first map was created). `orbslam3.patch` adds the
+  runner `rgbd_summit` (`rgbd_tum` without the viewer, the recording replayed in real time), prints the stamps of each
+  loop closure and map merge and saves every keyframe of every map, and fixes three faults of its loop closing, each of
+  which ended runs on these recordings: an endless loop in `OptimizeEssentialGraph` after a map merge (a hang), g2o
+  dereferencing an edge to a keyframe left out of the essential graph (a crash), and `Sim3Solver` passing a NaN
+  rotation from degenerate points to Sophus (an abort). Input: the ZED 2's left image (rectified) and registered depth,
+  672x376 (`extract_tum.py`), its `camera_info` in `summit_zed2.yaml`, ORB parameters as `TUM1.yaml`. Three runs per
+  recording, in parallel, 4 CPUs each (15). E2 run 3 was stopped after 22 min with its tracking blocked after a loop
+  closure, two global bundle adjustments running: a row without values. The recordings without the camera
+  (`prueba_00`, `prueba_03`, the 2026-11 elevator bag) were not run. Produced on 2026-12-05.
 - On Odyssey and VBR, RTAB-Map runs ICP alone (`baselines/run/rtabmap_public/`, the same launch with the frame,
   cloud topic and deskewing as arguments: Odyssey `base_link`, VBR `os_sensor`, `/ouster/points`), the bag played at
   0.3x on cores 2-4. Even so its odometry did not keep up and processed only part of the scans: 1149 of 2239 (51 %) on
@@ -121,6 +132,7 @@ the same tools: `count_loops.py`, `elevator_loops.py`, `floor_labels.py`, and th
 | RTAB-Map maps | `baselines/run/rtabmap/worker.sh <cores> <domain> <campaign>/rtabmap` (domains 170-173, sharing `queue.txt`: lines `<bag name> <bag> <none\|odom\|imu> <run>`), two more workers by `more_workers.sh` |
 | S-Graphs maps | `baselines/run/sgraphs/convert_bags.sh <summit bags> <converted>`, then `baselines/run/sgraphs/worker.sh 8-13 <campaign>/sgraphs <converted>` and the same on `14-19` (`queue.txt`: lines `<bag name> <run>`) |
 | KISS-SLAM | `baselines/run/kiss/run_all.sh <list> <campaign>/kiss` (lines `<bag name> <bag>`); `run_public.sh <list> <campaign>/kiss/public` |
+| ORB-SLAM3 | `docker build -t orbslam3-summit baselines/run/orbslam3`, then `baselines/run/orbslam3/run_all.sh <list> <campaign>/orbslam3` (lines `<bag name> <bag>`, ROS 2 sourced for the extraction) |
 | `elevator_identical.csv`, `ramp_roundtrip.csv` | `baselines/build_runs.py <campaign> data/baselines <ablation>` (the last argument adds the StrataSLAM rows with all the sensors, `floors+baro+RGB-D` from the sensor ablation's LWIBC maps and `single+baro+RGB-D` from `<campaign>/strata/E4_LWIBC_single`: the "+ barometer, RGB-D" summary row and the single map of the figure) |
 | `RR_labels.csv` | `baselines/floor_labels_roundtrip.py <campaign>/labels/RR.npz data/baselines/RR_labels.csv` (within `dump_labels.sh`) |
 | RTAB-Map on Odyssey and VBR | `baselines/run/rtabmap_public/worker.sh 2-4 174 <queue> <campaign>/rtabmap_public/runs` (queue lines `<name> <converted>/bag <frame>`), `diag_train0` again with `run_one.sh <bag> os_sensor <out> 174 false` |
@@ -130,7 +142,7 @@ the same tools: `count_loops.py`, `elevator_loops.py`, `floor_labels.py`, and th
 
 Checks, from the copies in this repository on the original outputs: `build_runs.py` writes `elevator_identical.csv`
 and `ramp_roundtrip.csv` byte-identical (without the ablation argument; with it, the same rows followed by the
-all-sensor rows); `table2_summary.py` prints every row of the paper's summary; `score_all.sh` gives the per-bag scores of the campaign (E1-E4, RR, coverage)
+all-sensor rows; the ORB-SLAM3 rows, added on 2026-12-05, follow them, every earlier row unchanged); `table2_summary.py` prints every row of the paper's summary; `score_all.sh` gives the per-bag scores of the campaign (E1-E4, RR, coverage)
 byte-identical; `floor_labels_roundtrip.py` gives `RR_labels.csv` byte-identical; `score_traj_gt.py` gives
 `public_gt_baselines.csv` byte-identical; `strata_export.py` gives both clouds of the figure array-identical, and
 `cand_pair.py` its PNG pixel-identical.
@@ -140,6 +152,18 @@ SHA-256 (`sha256sum` from `experiments/`):
 | File | SHA-256 |
 | --- | --- |
 | `data/baselines/RR_labels.csv` | `34360c1e24125c51501d3ab3f6eecc3d82bf03f3eed4458dcc54d655fb9433c4` |
-| `data/baselines/elevator_identical.csv` | `d161db890d4ecfe822111bd3a3f0c3c13ff9a8a1365b7a71bf38e66c1865b9c2` |
+| `data/baselines/elevator_identical.csv` | `031ba936c0c93d7466314256bc1fd74878cef86fd0a8a99e3dcd6d62359432dd` |
 | `data/baselines/public_gt_baselines.csv` | `a9736766d9bfea442f689f373280ea6fc099d4fd005a1e7b847fd73687b2ad56` |
-| `data/baselines/ramp_roundtrip.csv` | `bee5ccef2584a64ae8f8ca581bdeb51bda59982e5b7b12fd74c9878e7d00dfdc` |
+| `data/baselines/ramp_roundtrip.csv` | `ee58b7bdb625c2808a843d4c444f87794e556b21db82cfcae145d35bd91fcd81` |
+
+## Sensitivity to the thresholds (2026-12-04/05)
+
+`data/sensitivity.csv`: `sensitivity/run_all.sh` on the 32 Elevator-VIGS sequences with StrataSLAM v0.5.1 and
+`patches/experiment_options.patch` (as `../setup.sh` leaves it) plus `sensitivity/threshold_scales.patch`, built as
+above in a workspace of its own; then `sensitivity/sensitivity_table.py <out> > data/sensitivity.csv`. The patch only
+multiplies five thresholds by the scale in their `STRATA_SENS_*` variable (1 when unset): the base variant gives
+`data/evigs_results.csv` value for value. Same machine and rules (two variants at a time, two sequences each).
+
+| File | SHA-256 |
+| --- | --- |
+| `data/sensitivity.csv` | `a27bd75053db2680d01aad0c80dbbd7c845f54a49216f972ce3554136edc8f0b` |

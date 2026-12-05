@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Table II summary: per system, over the ramp runs (prueba_00 up, prueba_03 down, RR round trip) and the elevator runs
-(the 2026-11 elevator bag, E1-E4): runs joining the floors (any accepted cross-floor loop closure), runs completed
+(the 2026-11 elevator bag, E1-E4; ORB-SLAM3 only on the recordings with the camera, RR and E1-E4): runs joining the floors (any accepted cross-floor loop closure), runs completed
 (map over >= 90 % of the run, not aborted), and the error of the upper floors' height (max over the upper floors of
 |height above the lowest - floors x 3.92 m|), over the completed runs.
 
@@ -22,7 +22,7 @@ SYS = [("StrataSLAM 0.5.0", "floors", "StrataSLAM"),
        ("StrataSLAM 0.5.0", "single", "\\quad single map"),
        ("RTAB-Map 0.23.13", "ICP", "RTAB-Map, ICP"), ("RTAB-Map 0.23.13", "ICP+wheels", "\\quad + wheels"),
        ("RTAB-Map 0.23.13", "ICP+IMU", "\\quad + IMU"), ("KISS-SLAM 0.0.2", "LiDAR", "KISS-SLAM"),
-       ("S-Graphs 2.0", None, "S-Graphs~2.0")]
+       ("S-Graphs 2.0", None, "S-Graphs~2.0"), ("ORB-SLAM3 1.0", "RGB-D", "ORB-SLAM3, RGB-D")]
 
 
 def key(r):

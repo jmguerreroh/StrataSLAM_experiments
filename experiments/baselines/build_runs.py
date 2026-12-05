@@ -6,12 +6,12 @@
 
 <campaign dir> holds the runs (run/ makes them): labels/<bag>.npz and labels/RR_labels.csv (run/dump_labels.sh),
 strata/<bag>_{floors,single} (run/strataslam/), rtabmap/runs/<bag>_<none|odom|imu>_r<n>/rtabmap.db (run/rtabmap/),
-sgraphs/runs/sg_<bag>_r<n>/dump (run/sgraphs/) and kiss/<bag>/ (run/kiss/). <out dir> defaults to
-experiments/data/baselines.
+sgraphs/runs/sg_<bag>_r<n>/dump (run/sgraphs/), kiss/<bag>/ (run/kiss/) and orbslam3/<bag>_r<n>/ with
+orbslam3/<bag>.base_T_camera.txt (run/orbslam3/). <out dir> defaults to experiments/data/baselines.
 
 E1-E4 scored by elevator_loops_snap.py (StrataSLAM's online placement; RTAB-Map's optimized graph, re-optimized by
-rtab_fill_poses.sh when rtabmap did not save it; S-Graphs' dump), KISS-SLAM by kiss_elevator.py; RR by count_loops.py
-on floor_labels_roundtrip.py's labels. coverage: span of the map's node stamps over the bag's duration; a run that
+rtab_fill_poses.sh when rtabmap did not save it; S-Graphs' dump), KISS-SLAM by kiss_elevator.py, ORB-SLAM3 by
+orbslam3_score.py; RR by count_loops.py on floor_labels_roundtrip.py's labels (ORB-SLAM3: orbslam3_score.py). coverage: span of the map's node stamps over the bag's duration; a run that
 aborts has no row values.
 
 With <ablation dir> (the sensor ablation's output, sensor_ablation.py), the StrataSLAM rows with all the sensors
@@ -38,6 +38,7 @@ ALL = "+baro+RGB-D"
 BAGS = {"E1": "summit_20261130_101934_E1", "E2": "summit_20261201_114831_E2", "E3": "summit_20261203_120119_E3",
         "E4": "summit_20261203_113920_E4", "RR": "summit_20261202_161738"}
 CFG = {"none": "ICP", "odom": "ICP+wheels", "imu": "ICP+IMU"}
+ORB = "ORB-SLAM3 1.0"
 
 
 def run(script, *args):
@@ -91,6 +92,26 @@ def roundtrip_row(system, cfg, r, m):
             "coverage": coverage("RR", stamps_of(H / m))}
 
 
+def orb_rows(bag):
+    """ORB-SLAM3's three runs of a bag: a run without keyframes.txt (stopped: it hung) has no row values."""
+    rows = []
+    for r in (1, 2, 3):
+        d = f"orbslam3/{bag}_r{r}"
+        row = {"bag": BAGS[bag], "system": ORB, "config": "RGB-D", "run": r}
+        if (H / d / "keyframes.txt").exists():
+            labels = "labels/RR_labels.csv" if bag == "RR" else f"labels/{bag}.npz"
+            s = run("orbslam3_score.py", labels, f"orbslam3/{bag}.base_T_camera.txt", d)[0]
+            t = np.loadtxt(H / d / "keyframes.txt", ndmin=2)[:, 1]
+            if bag == "RR":
+                row.update({k: s[k] for k in s if k not in ("map", "maps")})
+            else:
+                row.update({"nodes": s["nodes"], "loops": s["loops"], "cross_floor": s["cross_floor"],
+                            "pairs": s["pairs"], "level_heights_m": " ".join(s[k] for k in s if k.startswith("level"))})
+            row["coverage"] = coverage(bag, t)
+        rows.append(row)
+    return rows
+
+
 def kiss_row(bag):
     run_dir = H / "kiss" / bag / "slam_output" / "latest"
     if not (run_dir / "trajectory.g2o").exists():
@@ -118,6 +139,8 @@ def main():
                          "level_heights_m": " ".join(s[k] for k in s if k.startswith("level"))})
     for bag in ("E1", "E2", "E3", "E4"):
         rows += [elevator_row(bag, *a) for a in all_sensor_maps(bag)]
+    for bag in ("E1", "E2", "E3", "E4"):
+        rows += orb_rows(bag)
     keys = ["bag", "system", "config", "run", "nodes", "loops", "cross_floor", "pairs", "coverage", "level_heights_m"]
     with open(OUT / "elevator_identical.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=keys)
@@ -136,6 +159,7 @@ def main():
                "cross_floor": 0, "with_between": 0, "cross_rate": "", "gap_m": f"{gap:.2f}",
                "gap_truth_m": rr[0]["gap_truth_m"], "coverage": coverage("RR", p[:, 0])})
     rr += [roundtrip_row(*a) for a in all_sensor_maps("RR")]
+    rr += orb_rows("RR")
     with open(OUT / "ramp_roundtrip.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rr[0]))
         w.writeheader()

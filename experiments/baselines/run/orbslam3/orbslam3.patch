@@ -1,0 +1,345 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 016e743..e03b774 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -14,12 +14,12 @@ set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -march=native")
+ 
+ # Check C++11 or C++0x support
+ include(CheckCXXCompilerFlag)
+-CHECK_CXX_COMPILER_FLAG("-std=c++11" COMPILER_SUPPORTS_CXX11)
++CHECK_CXX_COMPILER_FLAG("-std=c++14" COMPILER_SUPPORTS_CXX11)
+ CHECK_CXX_COMPILER_FLAG("-std=c++0x" COMPILER_SUPPORTS_CXX0X)
+ if(COMPILER_SUPPORTS_CXX11)
+-   set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++11")
++   set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++14")
+    add_definitions(-DCOMPILEDWITHC11)
+-   message(STATUS "Using flag -std=c++11.")
++   message(STATUS "Using flag -std=c++14.")
+ elseif(COMPILER_SUPPORTS_CXX0X)
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++0x")
+    add_definitions(-DCOMPILEDWITHC0X)
+@@ -145,6 +145,10 @@ add_executable(rgbd_tum
+         Examples/RGB-D/rgbd_tum.cc)
+ target_link_libraries(rgbd_tum ${PROJECT_NAME})
+ 
++add_executable(rgbd_summit
++        Examples/RGB-D/rgbd_summit.cc)
++target_link_libraries(rgbd_summit ${PROJECT_NAME})
++
+ if(realsense2_FOUND)
+     add_executable(rgbd_realsense_D435i
+             Examples/RGB-D/rgbd_realsense_D435i.cc)
+diff --git a/Examples/RGB-D/rgbd_summit.cc b/Examples/RGB-D/rgbd_summit.cc
+new file mode 100644
+index 0000000..1c8c092
+--- /dev/null
++++ b/Examples/RGB-D/rgbd_summit.cc
+@@ -0,0 +1,174 @@
++/**
++* This file is part of ORB-SLAM3
++*
++* Copyright (C) 2017-2021 Carlos Campos, Richard Elvira, Juan J. Gómez Rodríguez, José M.M. Montiel and Juan D. Tardós, University of Zaragoza.
++* Copyright (C) 2014-2016 Raúl Mur-Artal, José M.M. Montiel and Juan D. Tardós, University of Zaragoza.
++*
++* ORB-SLAM3 is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
++* License as published by the Free Software Foundation, either version 3 of the License, or
++* (at your option) any later version.
++*
++* ORB-SLAM3 is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even
++* the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++* GNU General Public License for more details.
++*
++* You should have received a copy of the GNU General Public License along with ORB-SLAM3.
++* If not, see <http://www.gnu.org/licenses/>.
++*/
++
++#include<iostream>
++#include<algorithm>
++#include<fstream>
++#include<chrono>
++
++#include<opencv2/core/core.hpp>
++
++#include<System.h>
++
++using namespace std;
++
++void LoadImages(const string &strAssociationFilename, vector<string> &vstrImageFilenamesRGB,
++                vector<string> &vstrImageFilenamesD, vector<double> &vTimestamps);
++
++int main(int argc, char **argv)
++{
++    // rgbd_tum without the viewer, for a recording replayed in real time; it saves every keyframe of every map of the
++    // atlas (System::SaveAllMapsKeyFrames) to path_to_keyframes.
++    if(argc != 6)
++    {
++        cerr << endl << "Usage: ./rgbd_summit path_to_vocabulary path_to_settings path_to_sequence path_to_association"
++             << " path_to_keyframes" << endl;
++        return 1;
++    }
++
++    // Retrieve paths to images
++    vector<string> vstrImageFilenamesRGB;
++    vector<string> vstrImageFilenamesD;
++    vector<double> vTimestamps;
++    string strAssociationFilename = string(argv[4]);
++    LoadImages(strAssociationFilename, vstrImageFilenamesRGB, vstrImageFilenamesD, vTimestamps);
++
++    // Check consistency in the number of images and depthmaps
++    int nImages = vstrImageFilenamesRGB.size();
++    if(vstrImageFilenamesRGB.empty())
++    {
++        cerr << endl << "No images found in provided path." << endl;
++        return 1;
++    }
++    else if(vstrImageFilenamesD.size()!=vstrImageFilenamesRGB.size())
++    {
++        cerr << endl << "Different number of images for rgb and depth." << endl;
++        return 1;
++    }
++
++    // Create SLAM system. It initializes all system threads and gets ready to process frames.
++    ORB_SLAM3::System SLAM(argv[1],argv[2],ORB_SLAM3::System::RGBD,false);
++    float imageScale = SLAM.GetImageScale();
++
++    // Vector for tracking time statistics
++    vector<float> vTimesTrack;
++    vTimesTrack.resize(nImages);
++
++    cout << endl << "-------" << endl;
++    cout << "Start processing sequence ..." << endl;
++    cout << "Images in the sequence: " << nImages << endl << endl;
++
++    // Main loop
++    cv::Mat imRGB, imD;
++    for(int ni=0; ni<nImages; ni++)
++    {
++        // Read image and depthmap from file
++        imRGB = cv::imread(string(argv[3])+"/"+vstrImageFilenamesRGB[ni],cv::IMREAD_UNCHANGED); //,cv::IMREAD_UNCHANGED);
++        imD = cv::imread(string(argv[3])+"/"+vstrImageFilenamesD[ni],cv::IMREAD_UNCHANGED); //,cv::IMREAD_UNCHANGED);
++        double tframe = vTimestamps[ni];
++
++        if(imRGB.empty())
++        {
++            cerr << endl << "Failed to load image at: "
++                 << string(argv[3]) << "/" << vstrImageFilenamesRGB[ni] << endl;
++            return 1;
++        }
++
++        if(imageScale != 1.f)
++        {
++            int width = imRGB.cols * imageScale;
++            int height = imRGB.rows * imageScale;
++            cv::resize(imRGB, imRGB, cv::Size(width, height));
++            cv::resize(imD, imD, cv::Size(width, height));
++        }
++
++#ifdef COMPILEDWITHC11
++        std::chrono::steady_clock::time_point t1 = std::chrono::steady_clock::now();
++#else
++        std::chrono::monotonic_clock::time_point t1 = std::chrono::monotonic_clock::now();
++#endif
++
++        // Pass the image to the SLAM system
++        SLAM.TrackRGBD(imRGB,imD,tframe);
++
++#ifdef COMPILEDWITHC11
++        std::chrono::steady_clock::time_point t2 = std::chrono::steady_clock::now();
++#else
++        std::chrono::monotonic_clock::time_point t2 = std::chrono::monotonic_clock::now();
++#endif
++
++        double ttrack= std::chrono::duration_cast<std::chrono::duration<double> >(t2 - t1).count();
++
++        vTimesTrack[ni]=ttrack;
++
++        // Wait to load the next frame
++        double T=0;
++        if(ni<nImages-1)
++            T = vTimestamps[ni+1]-tframe;
++        else if(ni>0)
++            T = tframe-vTimestamps[ni-1];
++
++        if(ttrack<T)
++            usleep((T-ttrack)*1e6);
++    }
++
++    // Stop all threads
++    SLAM.Shutdown();
++
++    // Tracking time statistics
++    sort(vTimesTrack.begin(),vTimesTrack.end());
++    float totaltime = 0;
++    for(int ni=0; ni<nImages; ni++)
++    {
++        totaltime+=vTimesTrack[ni];
++    }
++    cout << "-------" << endl << endl;
++    cout << "median tracking time: " << vTimesTrack[nImages/2] << endl;
++    cout << "mean tracking time: " << totaltime/nImages << endl;
++
++    SLAM.SaveAllMapsKeyFrames(argv[5]);
++
++    return 0;
++}
++
++void LoadImages(const string &strAssociationFilename, vector<string> &vstrImageFilenamesRGB,
++                vector<string> &vstrImageFilenamesD, vector<double> &vTimestamps)
++{
++    ifstream fAssociation;
++    fAssociation.open(strAssociationFilename.c_str());
++    while(!fAssociation.eof())
++    {
++        string s;
++        getline(fAssociation,s);
++        if(!s.empty())
++        {
++            stringstream ss;
++            ss << s;
++            double t;
++            string sRGB, sD;
++            ss >> t;
++            vTimestamps.push_back(t);
++            ss >> sRGB;
++            vstrImageFilenamesRGB.push_back(sRGB);
++            ss >> t;
++            ss >> sD;
++            vstrImageFilenamesD.push_back(sD);
++
++        }
++    }
++}
+diff --git a/include/System.h b/include/System.h
+index 872c86e..5577025 100644
+--- a/include/System.h
++++ b/include/System.h
+@@ -154,6 +154,8 @@ public:
+ 
+     void SaveTrajectoryEuRoC(const string &filename);
+     void SaveKeyFrameTrajectoryEuRoC(const string &filename);
++    // Every keyframe of every map of the atlas: "map_id timestamp tx ty tz qx qy qz qw" (Twc in its map's frame).
++    void SaveAllMapsKeyFrames(const string &filename);
+ 
+     void SaveTrajectoryEuRoC(const string &filename, Map* pMap);
+     void SaveKeyFrameTrajectoryEuRoC(const string &filename, Map* pMap);
+diff --git a/src/LoopClosing.cc b/src/LoopClosing.cc
+index 319afb5..d9bff66 100644
+--- a/src/LoopClosing.cc
++++ b/src/LoopClosing.cc
+@@ -18,6 +18,7 @@
+ 
+ 
+ #include "LoopClosing.h"
++#include <iomanip>
+ 
+ #include "Sim3Solver.h"
+ #include "Converter.h"
+@@ -195,6 +196,8 @@ void LoopClosing::Run()
+                     vdPR_CurrentTime.push_back(mpCurrentKF->mTimeStamp);
+                     vdPR_MatchedTime.push_back(mpMergeMatchedKF->mTimeStamp);
+                     vnPR_TypeRecogn.push_back(1);
++                    std::cout << std::fixed << std::setprecision(6) << "PLACE_RECOGNITION merge "
++                              << mpCurrentKF->mTimeStamp << " " << mpMergeMatchedKF->mTimeStamp << std::endl;
+ 
+                     // Reset all variables
+                     mpMergeLastCurrentKF->SetErase();
+@@ -225,6 +228,8 @@ void LoopClosing::Run()
+                     vdPR_CurrentTime.push_back(mpCurrentKF->mTimeStamp);
+                     vdPR_MatchedTime.push_back(mpLoopMatchedKF->mTimeStamp);
+                     vnPR_TypeRecogn.push_back(0);
++                    std::cout << std::fixed << std::setprecision(6) << "PLACE_RECOGNITION loop "
++                              << mpCurrentKF->mTimeStamp << " " << mpLoopMatchedKF->mTimeStamp << std::endl;
+ 
+                     Verbose::PrintMess("*Loop detected", Verbose::VERBOSITY_QUIET);
+ 
+diff --git a/src/System.cc b/src/System.cc
+index 60d9c51..4582c65 100644
+--- a/src/System.cc
++++ b/src/System.cc
+@@ -1054,6 +1054,30 @@ void System::SaveTrajectoryEuRoC(const string &filename, Map* pMap)
+     f.close();
+ }*/
+ 
++void System::SaveAllMapsKeyFrames(const string &filename)
++{
++    ofstream f(filename.c_str());
++    f << fixed;
++    for(Map* pMap : mpAtlas->GetAllMaps())
++    {
++        if(!pMap)
++            continue;
++        vector<KeyFrame*> vpKFs = pMap->GetAllKeyFrames();
++        sort(vpKFs.begin(),vpKFs.end(),KeyFrame::lId);
++        for(KeyFrame* pKF : vpKFs)
++        {
++            if(!pKF || pKF->isBad())
++                continue;
++            Sophus::SE3f Twc = pKF->GetPoseInverse();
++            Eigen::Quaternionf q = Twc.unit_quaternion();
++            Eigen::Vector3f t = Twc.translation();
++            f << pMap->GetId() << " " << setprecision(6) << pKF->mTimeStamp << " " << setprecision(9) << t(0) << " "
++              << t(1) << " " << t(2) << " " << q.x() << " " << q.y() << " " << q.z() << " " << q.w() << endl;
++        }
++    }
++    f.close();
++}
++
+ void System::SaveKeyFrameTrajectoryEuRoC(const string &filename)
+ {
+     cout << endl << "Saving keyframe trajectory to " << filename << " ..." << endl;
+diff --git a/src/Optimizer.cc b/src/Optimizer.cc
+index b785be3..65d3ff7 100644
+--- a/src/Optimizer.cc
++++ b/src/Optimizer.cc
+@@ -2091,7 +2091,12 @@ void Optimizer::OptimizeEssentialGraph(KeyFrame* pCurKF, vector<KeyFrame*> &vpFi
+             }
+ 
+             pMPi->EraseObservation(pRefKF);
+-            pRefKF = pMPi->GetReferenceKeyFrame();
++            KeyFrame* pNextRefKF = pMPi->GetReferenceKeyFrame();
++            // A reference that is not among the point's observations is not erased and stays the reference: upstream
++            // loops here forever, holding the map's mutex (tracking then waits for it).
++            if(pNextRefKF == pRefKF)
++                break;
++            pRefKF = pNextRefKF;
+         }
+ 
+         if(vpBadPose[pRefKF->mnId])
+diff --git a/Thirdparty/g2o/g2o/core/hyper_graph.cpp b/Thirdparty/g2o/g2o/core/hyper_graph.cpp
+index 1e1ea76..abd5210 100644
+--- a/Thirdparty/g2o/g2o/core/hyper_graph.cpp
++++ b/Thirdparty/g2o/g2o/core/hyper_graph.cpp
+@@ -98,6 +98,11 @@ namespace g2o {
+ 
+   bool HyperGraph::addEdge(Edge* e)
+   {
++    // An edge to a vertex that is not in the graph is refused instead of dereferenced: ORB-SLAM3's essential graph
++    // adds some (keyframes left out of the optimization) after a map merge, and crashed here.
++    for (std::vector<Vertex*>::iterator it = e->vertices().begin(); it != e->vertices().end(); ++it)
++      if (! *it)
++        return false;
+     std::pair<EdgeSet::iterator, bool> result = _edges.insert(e);
+     if (! result.second)
+       return false;
+diff --git a/src/Sim3Solver.cc b/src/Sim3Solver.cc
+index b8d3abf..11340b4 100644
+--- a/src/Sim3Solver.cc
++++ b/src/Sim3Solver.cc
+@@ -362,9 +362,15 @@ void Sim3Solver::ComputeSim3(Eigen::Matrix3f &P1, Eigen::Matrix3f &P2)
+     Eigen::Vector3f vec = evec.block<3,1>(1,maxIndex); //extract imaginary part of the quaternion (sin*axis)
+ 
+     // Rotation angle. sin is the norm of the imaginary part, cos is the real part
+-    double ang=atan2(vec.norm(),evec(0,maxIndex));
++    const float sinHalf = vec.norm();
++    double ang=atan2(sinHalf,evec(0,maxIndex));
+ 
+-    vec = 2*ang*vec/vec.norm(); //Angle-axis representation. quaternion angle is the half
++    // Degenerate points (a zero or NaN axis): the identity, which the inlier check then rejects; upstream passes the NaN
++    // on to Sophus, which aborts.
++    if(!(sinHalf > 1e-12f) || !std::isfinite(ang))
++        vec.setZero();
++    else
++        vec = 2*ang*vec/sinHalf; //Angle-axis representation. quaternion angle is the half
+     mR12i = Sophus::SO3f::exp(vec).matrix();
+ 
+     // Step 5: Rotate set 2

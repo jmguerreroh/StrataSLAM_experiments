@@ -1,0 +1,48 @@
+%YAML:1.0
+# ORB-SLAM3 RGB-D settings for the Summit XL's ZED 2 (left image rectified, depth registered to it, 672x376 at 15 Hz):
+# the camera_info of the recordings; ORB and viewer parameters as in ORB-SLAM3's TUM1.yaml. extract_tum.py writes the
+# depth in millimetres.
+File.version: "1.0"
+
+Camera.type: "PinHole"
+
+Camera1.fx: 262.2492370605469
+Camera1.fy: 262.2492370605469
+Camera1.cx: 339.2867431640625
+Camera1.cy: 184.7660369873047
+
+Camera1.k1: 0.0
+Camera1.k2: 0.0
+Camera1.p1: 0.0
+Camera1.p2: 0.0
+
+Camera.width: 672
+Camera.height: 376
+
+Camera.fps: 15
+
+# rgbd_summit reads the PNGs with cv::imread: BGR
+Camera.RGB: 0
+
+# Close/far threshold (baseline times) and the ZED 2's baseline (m)
+Stereo.ThDepth: 40.0
+Stereo.b: 0.12
+
+RGBD.DepthMapFactor: 1000.0
+
+ORBextractor.nFeatures: 1000
+ORBextractor.scaleFactor: 1.2
+ORBextractor.nLevels: 8
+ORBextractor.iniThFAST: 20
+ORBextractor.minThFAST: 7
+
+Viewer.KeyFrameSize: 0.05
+Viewer.KeyFrameLineWidth: 1.0
+Viewer.GraphLineWidth: 0.9
+Viewer.PointSize: 2.0
+Viewer.CameraSize: 0.08
+Viewer.CameraLineWidth: 3.0
+Viewer.ViewpointX: 0.0
+Viewer.ViewpointY: -0.7
+Viewer.ViewpointZ: -1.8
+Viewer.ViewpointF: 500.0
