@@ -53,5 +53,7 @@ Until commit `71a7cbc` this repository was a fork of StrataSLAM with these optio
 
 Elevator-VIGS (CC BY-NC 4.0), KITTI (CC BY-NC-SA 3.0), Odyssey (CC BY 4.0) and VBR (CC BY-SA 4.0) are not
 redistributed here: only the tools that download or convert them, and the numbers obtained on them. The Summit XL
-recordings are not public; the repository holds only numbers obtained on them. The code is under the
+recordings are published apart under CC BY 4.0
+([doi:10.5281/zenodo.24899584](https://doi.org/10.5281/zenodo.24899584)) without the camera images, in which people
+appear, so the rows that need the RGB-D camera cannot be rerun from them. The code is under the
 [Apache 2.0 licence](LICENSE).
