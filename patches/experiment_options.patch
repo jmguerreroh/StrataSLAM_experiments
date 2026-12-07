@@ -1850,6 +1850,27 @@ index f472655..0fb9f0d 100644
        const auto a = strataslam::load_anchors(v);
        if (!a) {
          std::fprintf(stderr, "%s\n", a.error().message.c_str());
+diff --git a/strataslam_ros/src/strataslam_node.cpp b/strataslam_ros/src/strataslam_node.cpp
+index 2f5ee55..c6dc6cd 100644
+--- a/strataslam_ros/src/strataslam_node.cpp
++++ b/strataslam_ros/src/strataslam_node.cpp
+@@ -578,6 +578,16 @@ class StrataslamNode : public rclcpp::Node {
+     lidar_frame_ = lidar_frame;
+     imu_frame_ = imu_frame;
+     ext_ = ext;
++    // Experiment only, never a profile key: the controls of the simulated comparison on a real bag.
++    // One graph and one place-recognition database for every floor (the floor manager still
++    // measures the changes), and a metric gate on the heights of a loop candidate's keyframes.
++    if (const char* v = std::getenv("STRATASLAM_EXP_NO_PARTITION"); v && std::string(v) == "1")
++      tuning_.backend.debug_disable_floor_gating = true;
++    if (const char* v = std::getenv("STRATASLAM_EXP_HEIGHT_GATE_M"); v && std::atof(v) > 0)
++      tuning_.backend.debug_height_gate_m = std::atof(v);
++    if (tuning_.backend.debug_disable_floor_gating || tuning_.backend.debug_height_gate_m > 0)
++      RCLCPP_WARN(get_logger(), "experiment controls: no partition %d, height gate %.2f m",
++                  tuning_.backend.debug_disable_floor_gating, tuning_.backend.debug_height_gate_m);
+     slam_ = std::make_unique<strataslam::SlamSystem>(cfg_, ext, tuning_,
+                                                      std::make_shared<RclcppLogger>(get_logger()));
+     for (const auto& m : imu_backlog_)
 diff --git a/strataslam_sim/CMakeLists.txt b/strataslam_sim/CMakeLists.txt
 index 77db955..d00ff0f 100644
 --- a/strataslam_sim/CMakeLists.txt

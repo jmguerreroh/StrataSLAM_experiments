@@ -23,6 +23,7 @@ thread, fixed seeds, one `ROS_DOMAIN_ID` per run; at most six runs at a time, at
 | `sensor_ablation.csv` | `sensor_ablation.py <summit bags> <out> --jobs 3` (the recordings: doi:10.5281/zenodo.24899584, without the camera images, so not the LWIBC rows) |
 | `real_prueba0{0,3}_*` | `prueba_00` and `prueba_03` mapped with `profiles/summit_lidar.yaml`, `multifloor.mode: floors` and `single` (`runtime.threads: 1`), then `export_real_collapse.py <floors> <single> data/real_prueba03` and `... data/real_prueba00 -12,70,-40,8,-2,3.2` |
 | `height_gate.csv` | `height_gate.py <colcon build> <out> --jobs 6` (1740 runs) |
+| `baselines/height_gate_real.csv` | `baselines/run/strataslam/run_gate.sh <summit bags> <out>` (16 runs, on the public recordings, doi:10.5281/zenodo.24899584), 2026-12-07 |
 | `scenarios/` | `scripts/make_results.sh <colcon build> <datasets> <out> 6` with `STRATASLAM_RESULTS_STEPS=1,2,3,4`, then `... 1` with `5,6,7` (TUM, KITTI, benchmarks); `kitti.json` and `tum.jsonl` are StrataSLAM's own evaluation, `single_level.csv` the same trajectories through evo |
 | `baselines/elevator_vigs_table9_*.csv` | the other methods from Table 9 of arXiv 2609.23491; StrataSLAM's columns from `evigs_results.csv` |
 | `baselines/real_collapse.csv`, `elevator_collapse.csv`, `single_level.csv` | StrataSLAM's rows from the runs above (the elevator bag mapped as `prueba_00`); the other systems' rows from the authors' earlier runs, named with their versions |
@@ -35,6 +36,7 @@ SHA-256 (`sha256sum` from `experiments/`):
 | `data/baselines/elevator_collapse.csv` | `6de846995d3137e043ef10b47eb2b0777d5337f4c752e70ea272cf940522977a` |
 | `data/baselines/elevator_vigs_table9_real.csv` | `fca6dfcf424c1ab704daf2f668fa008026a459255d01c4e506bade56fce9fc34` |
 | `data/baselines/elevator_vigs_table9_sim.csv` | `5d0131f07569eff21e85abecb532eb4e24fa80ba6c0c694106c7754c6b4e3ce4` |
+| `data/baselines/height_gate_real.csv` | `9002f6ac80ac98b90450035c67f1d81842aebb4031363af9a2bbd8f22263f7cf` |
 | `data/baselines/real_collapse.csv` | `f8db580423b1a52d788116f8a14c5d718fb21e9d3c07f1ac900bcc487cde1213` |
 | `data/baselines/single_level.csv` | `eeae62c1a793d3fc40c66b033aa36dfa6aba0a1a6c57cea73a0f1ae30dad8021` |
 | `data/evigs_results.csv` | `41d480c565cf7652919d94d92c663b0148836338f24da3b1c7f54cd14660a517` |

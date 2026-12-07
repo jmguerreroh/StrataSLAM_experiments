@@ -21,7 +21,8 @@ evaluation compares it with, and the evaluation code that StrataSLAM later remov
   negative control S04 that uses it, with two fixes of that single map (a keyframe inserted twice, an unlinked keyframe
   left as an island).
 - A single map guarded by a metric height gate (`BackendConfig::debug_height_gate_m`, an `accept` filter of the BoW and
-  Scan Context queries, runner `--height-gate m`).
+  Scan Context queries, runner `--height-gate m`), also on a real bag (the node reads `STRATASLAM_EXP_NO_PARTITION` and
+  `STRATASLAM_EXP_HEIGHT_GATE_M` from the environment).
 - Missing and wrong heights (runner `--no-height-sensors`, `--accel-bias sigma`) and a vertical drift of the odometry
   (`SystemTuning::debug_vertical_drift`, runner `--vertical-drift fraction`).
 - The fusion ablation: the `se3soft` and `euler` formulations (`strataslam fuse --formulation`, `ablation_factors.hpp`),

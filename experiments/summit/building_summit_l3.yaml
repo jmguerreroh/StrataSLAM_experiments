@@ -4,11 +4,12 @@ building: summit_l3
 measured_on: 2026-11-28
 measured_by: [operator]
 
-# P1 -> P2 measured on the stairs: 22 risers of 178.0 mm (two flights of 11 with a landing).
+# P1 -> P2 measured on the stairs: 22 risers of 178.0 mm (two flights of 11 with a landing). P2 -> P3: the same
+# number of risers, of the same height.
 levels:
   - {id: 1, height: 0.0,  method: reference, notes: "P1, rooms L31xx"}
   - {id: 2, height: 3.92, method: stairs,    notes: "P2, rooms L32xx, identical to P1"}
-  - {id: 3, height: 7.84, method: assumed,   notes: "P3, rooms L33xx (E4 only): two storeys of P1 -> P2, not measured"}
+  - {id: 3, height: 7.84, method: stairs,    notes: "P3, rooms L33xx (E4 only): 22 risers above P2, as P1 -> P2"}
   # The outdoor mezzanine the ramps (R1, R2, prueba_00/03) go through, between P1 and P2. Not measured: about 1.0-1.5 m
   # below P2 by the barometer (R2), the wheels x IMU pitch (prueba_03) and StrataSLAM, not half way (11 risers).
   # Without a height it is no reference: the scores use P1 and P2 only.

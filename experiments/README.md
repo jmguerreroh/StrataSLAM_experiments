@@ -6,7 +6,7 @@ submodule `../StrataSLAM`) with `../patches/experiment_options.patch` applied by
 
 | Addition | Where | Notes |
 | --- | --- | --- |
-| A single map guarded by a metric height gate | `BackendConfig::debug_height_gate_m`; an `accept` filter of `BowDatabase::query` and `ScanContextDatabase::query`; runner `--no-partition --height-gate m` | [E1](NOTES.md#e1--a-single-map-with-a-height-gate-as-a-control-for-the-partition) |
+| A single map guarded by a metric height gate | `BackendConfig::debug_height_gate_m`; an `accept` filter of `BowDatabase::query` and `ScanContextDatabase::query`; runner `--no-partition --height-gate m`; on a real bag, the node's environment variables `STRATASLAM_EXP_NO_PARTITION=1` and `STRATASLAM_EXP_HEIGHT_GATE_M=m` | [E1](NOTES.md#e1--a-single-map-with-a-height-gate-as-a-control-for-the-partition) |
 | Missing and wrong heights | runner `--no-height-sensors`, `--accel-bias sigma` | E1 |
 | Two fixes of the single-map control (a keyframe inserted twice, an unlinked keyframe left as an island) | `backend.cpp` | E1 |
 | A vertical drift of the odometry | `SystemTuning::debug_vertical_drift`; runner `--vertical-drift fraction` | [E2](NOTES.md#e2--a-vertical-drift-of-the-odometry) |
@@ -33,6 +33,7 @@ redistributed here: only the tools that download or convert them, and the number
 | `elevator_vigs/` | `download_elevator_vigs.sh` (resumable download, SHA-256 checked) and `elevator_vigs_to_rosbag.py` (zips to rosbag2 MCAP). |
 | `profiles/` | `summit_lidar.yaml` (Summit XL: 3D LiDAR, IMU, wheel odometry), `summit_lidar_camera_baro.yaml` (the same plus the ZED 2's camera and barometer), `elevator_vigs_lidar_imu.yaml` (hand-held, LiDAR + IMU), `odyssey_car.yaml` (Odyssey's car, LiDAR + IMU) and `vbr_diag.yaml` (VBR's hand-held rig, LiDAR + IMU). |
 | `data/height_gate.csv` | Output of `height_gate.py`. |
+| `data/baselines/height_gate_real.csv` | Output of `baselines/height_gate_real.py`: the eight Summit XL recordings with every floor in one graph, without a guard and with the 1.5 m height gate (loop closures between floors, height error of the upper floors). |
 | `data/public_gt.csv` | Output of `score_public_gt.py` on Odyssey (ParkingGarage1-3, UndergroundCarPark1) and VBR (`diag_train0`). |
 | `data/evigs_results.csv`, `data/evigs_transitions.csv` | Output of `elevator_vigs_batch.py` (per sequence; per floor change). |
 | `data/baselines/elevator_vigs_table9_{real,sim}.csv` | The per-sequence values of the other methods, from Table 9 of the Elevator-VIGS paper (arXiv 2609.23491). |
@@ -66,6 +67,7 @@ Everything runs offline (rosbag or simulator), one thread, with fixed seeds. Bui
 | --- | --- |
 | Simulated scenarios S01-S17, 20 seeds; KITTI, TUM, runtimes | `StrataSLAM/scripts/make_results.sh` (writes `docs/results.md` and `docs/benchmarks.md` in `StrataSLAM/`) |
 | Partition against a height gate | `experiments/height_gate.py <colcon build dir> <out> --jobs 16`; `--summary-only` rebuilds the CSV from the JSONL of a previous run |
+| Height gate on the Summit XL recordings | `baselines/run/strataslam/run_gate.sh <summit bag dir> <out>` (16 runs, four at a time, about 25 min; it ends with `baselines/height_gate_real.py <out>`) |
 | Elevator-VIGS | `experiments/elevator_vigs/download_elevator_vigs.sh <dataset dir>`, then `elevator_vigs_to_rosbag.py <dataset dir> <ros2 dir>` (ROS 2 sourced), then `experiments/elevator_vigs_batch.py <ros2 dir> experiments/profiles/elevator_vigs_lidar_imu.yaml <out> --jobs 8` (about 25 min) |
 | Real collapse (bags `prueba_00`, `prueba_03`) | Map each bag twice with `experiments/profiles/summit_lidar.yaml`, once as it is (`multifloor.mode: floors`) and once with `multifloor.mode: single`, each with its own `output.map_dir`: `ros2 launch strataslam_ros strataslam.launch.py profile:=<profile> bag:=<bag>` (one `ROS_DOMAIN_ID` per run). Then `experiments/export_real_collapse.py <floors map> <single map> experiments/data/real_prueba03` and, for `prueba_00`, the same with `experiments/data/real_prueba00 -12,70,-40,8,-2,3.2` (its box) |
 | Sensitivity to the thresholds | Apply `sensitivity/threshold_scales.patch` to `StrataSLAM/` (after `../setup.sh`), build, source, then `experiments/sensitivity/run_all.sh <Elevator-VIGS-ros2 dir> <out>` (21 variants, two at a time, about 3 h) and `sensitivity_table.py <out> > data/sensitivity.csv` |
