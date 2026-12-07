@@ -20,7 +20,7 @@ thread, fixed seeds, one `ROS_DOMAIN_ID` per run; at most six runs at a time, at
 | --- | --- |
 | `evigs_results.csv`, `evigs_transitions.csv` | `elevator_vigs_batch.py <Elevator-VIGS-ros2> profiles/elevator_vigs_lidar_imu.yaml <out> --jobs 3`; the transitions from each map's `transitions.yaml` |
 | `evigs_results_no_accel_bias.csv` | the same on the 16 real sequences with `sensors.imu.accel_bias: false` in the profile |
-| `sensor_ablation.csv` | `sensor_ablation.py <summit bags> <out> --jobs 3` (the recordings are not public) |
+| `sensor_ablation.csv` | `sensor_ablation.py <summit bags> <out> --jobs 3` (the recordings: doi:10.5281/zenodo.24899584, without the camera images, so not the LWIBC rows) |
 | `real_prueba0{0,3}_*` | `prueba_00` and `prueba_03` mapped with `profiles/summit_lidar.yaml`, `multifloor.mode: floors` and `single` (`runtime.threads: 1`), then `export_real_collapse.py <floors> <single> data/real_prueba03` and `... data/real_prueba00 -12,70,-40,8,-2,3.2` |
 | `height_gate.csv` | `height_gate.py <colcon build> <out> --jobs 6` (1740 runs) |
 | `scenarios/` | `scripts/make_results.sh <colcon build> <datasets> <out> 6` with `STRATASLAM_RESULTS_STEPS=1,2,3,4`, then `... 1` with `5,6,7` (TUM, KITTI, benchmarks); `kitti.json` and `tum.jsonl` are StrataSLAM's own evaluation, `single_level.csv` the same trajectories through evo |

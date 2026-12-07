@@ -4,9 +4,10 @@
   sensor_ablation.py <summit bag dir> <out_dir> [--profile P] [--configs L,LW,...] [--jobs 3] [--domain-base 140]
                      [--cache-dir D] [Seq ...]
 
-Sequences (the user's own recordings, Robotnik Summit XL with a 3D LiDAR, wheel odometry, its IMU and a ZED 2 with
-its barometer; not public): E1 and E2, two floors by elevator (2026-11-30/12-01); E3b and E4b, two and three floors
-by elevator (2026-12-03, the camera working); RR, a ramp round trip between the floors (2026-12-02).
+Sequences (the authors' recordings, Robotnik Summit XL with a 3D LiDAR, wheel odometry, its IMU and a ZED 2 with its
+barometer; on Zenodo, doi:10.5281/zenodo.24899584, without the camera images): E1 and E2, two floors by elevator
+(2026-11-30/12-01); E3b and E4b, two and three floors by elevator (2026-12-03, the camera working); RR, a ramp round
+trip between the floors (2026-12-02).
 
 Configurations: the letters of the sensors kept, L the 3D LiDAR, W the wheel odometry, I the IMU, B the barometer,
 C the camera. The base profile (`profiles/summit_lidar_camera_baro.yaml`) is LWIBC; without C the map has no colour
