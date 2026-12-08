@@ -1,0 +1,4 @@
+name,rides,detected,as_elevator,false_transitions,map_floors,route_floors,rides_sum_m,closure_m,ends_on_start_floor,floors_split,floors_mixed,separation_m,worst_departure_m,ride_heights_m
+vn100,6,6,6,0,5,5,0.023,0.023,1,0,0,4.395,0.122,-4.318 -13.265 8.913 4.363 -8.756 13.086
+zed,6,6,6,1,6,5,0.013,1.047,1,1,0,4.439,0.1,-4.355 -13.416 8.973 4.396 -8.818 13.233
+ouster_imu,6,6,6,4,7,5,0.109,-13.659,0,5,2,4.508,0.363,-4.377 -13.621 8.954 4.146 -8.784 13.791

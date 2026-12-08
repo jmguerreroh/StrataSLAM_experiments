@@ -1,0 +1,45 @@
+# NUFR-M3F (Kaveti et al., CASE 2023), ISEC, the whole sequence (1540 s): a Clearpath Ridgeback with an Ouster
+# OS1-128 (10 Hz, 1024 columns) and the VectorNav VN-100 IMU (200 Hz). No wheel odometry, no barometer and no TF in the bags: the
+# converted bag (nufr/assemble_isec.sh) carries Ouster's factory os_sensor -> os_imu and the rotations of the other
+# two IMUs that nufr/nufr_extrinsic.py fits. The base is the LiDAR.
+strataslam:
+  version: 1
+
+robot:
+  platform: ground
+  base_frame: os_sensor
+  odom_frame: odom
+  map_frame: map
+
+sensors:
+  camera:
+    enabled: false
+  lidar:
+    enabled: true
+    topic: /ouster/points
+    type: 3d
+    min_range: 0.8
+    max_range: 50.0
+    deskew: auto      # the points carry their time (t, uint32 ns from the scan's stamp)
+  imu:
+    enabled: true
+    topic: /imu/imu_uncompensated
+    floor_changes: true
+  barometer:
+    enabled: false
+  external_odometry:
+    enabled: false
+
+fusion:
+  colorize_cloud: false
+
+multifloor:
+  mode: floors
+  floor_height_prior: null
+
+output:
+  voxel_size: 0.1
+  map_dir: ~/strataslam_maps/nufr_isec_vn100_{date}_{time}
+
+runtime:
+  threads: 1  # offline processing of a bag: the same result run after run (ADR-0029)

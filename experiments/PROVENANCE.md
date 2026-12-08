@@ -161,3 +161,68 @@ multiplies five thresholds by the scale in their `STRATA_SENS_*` variable (1 whe
 | File | SHA-256 |
 | --- | --- |
 | `data/sensitivity.csv` | `b1e68d10dff6b55485eddb5f6ffb4dd419e97584ae158f12fe4805ba9329ee62` |
+
+## Data never used in development: NUFR-M3F, ISEC (2026-12-08)
+
+`data/nufr_isec_rides.csv`: the ISEC sequence of NUFR-M3F (Kaveti et al., CASE 2023; a Clearpath Ridgeback with an
+Ouster OS1-128 and three IMUs, 1540 s through five floors of a building by elevator, back to its start; no wheel
+odometry, no barometer, no TF and no reference trajectory), mapped by the build above (StrataSLAM 0.6.0, no
+experiment option set), offline, one thread, once with each IMU. StrataSLAM 0.6.0 was released on 2026-12-06 and
+the first of these bags was read on 2026-12-07: no code and no threshold has seen this recording.
+
+What was fixed on it before the runs: the three source bags of `transit_4_to_2` (65 s, one ride) were converted
+first, to check the topics, to fit the rotation between the IMUs (`nufr/nufr_extrinsic.py`: `nufr/tf/R_os_imu__*.txt`;
+`T_os_sensor__os_imu.txt` is Ouster's factory transform) and to write the profiles, which the whole sequence then
+ran unchanged. They set the topics, the platform (`ground`), the LiDAR's range (0.8-50 m) and the map's voxel
+(0.1 m); the three differ in the IMU's topic alone.
+
+Commands: `nufr/fetch_isec.sh nufr/isec_files.txt <dir>` (54 source bags, 39.6 GiB kept as 54 pieces),
+`nufr/assemble_isec.sh <dir>` (1539.72 s, start 1678809382.136824793, 15397 scans), `nufr/run_isec.sh <name>
+<domain> <dir>/isec_bag <out>` for `vn100`, `zed` and `ouster_imu` (the three at once, each on its own domain;
+697-708 s and 0.9 GB each), then
+
+```
+nufr/score_rides.py data/nufr_isec_rides.csv vn100:<out>/map_isec_vn100 zed:<out>/map_isec_zed \
+  ouster_imu:<out>/map_isec_ouster_imu --route 5 4 1 3 4 2 5 \
+  --windows 471:476 486:496 824:831 988:993 1179:1187 1497:1507 --start-ns 1678809382136824793
+```
+
+The route and the windows are the reference, and they come from the dataset's description and from the raw data,
+not from any map. The dataset names its transits 5 to 1, 1 to 4 (by floor 3: two elevators), 4 to 2 and 2 to 5:
+five rides by its description. `nufr/nufr_accel_profile.py <dir>/isec_bag /imu/imu_uncompensated 0 1540` (the VN-100's specific force
+along gravity, 1 s means; a ride is a push and a brake of opposite signs, its height the acceleration integrated
+twice between the rests around it) finds six, because the cabin of the first stops for 8 s one floor down:
+
+| Ride | Window [s] | Height from the raw acceleration [m] |
+| --- | --- | --- |
+| 5 to 4 | 471-476 | -4.25 |
+| 4 to 1 | 486-496 | -13.48 |
+| 1 to 3 | 824-831 | +9.20 |
+| 3 to 4 | 988-993 | +4.45 |
+| 4 to 2 | 1179-1187 | -8.70 |
+| 2 to 5 | 1497-1507 | +13.42 |
+
+The windows are from the VN-100, one of the three IMUs under test; the rides themselves are the cabin's, the same
+for the three. A transition between floors of the map is the ride whose window (5 s around it) it overlaps most;
+the others count as false. Columns: `detected` and `as_elevator` of `rides`; `false_transitions`; `map_floors`
+against `route_floors`; `rides_sum_m` (the six rides' heights; the route closes, so zero) and `closure_m` (every
+transition between floors, the false ones too); `ends_on_start_floor`; `floors_split` (floors of the route that
+the map holds as more than one of its own) and `floors_mixed` (floors of the map that hold stays on more than one
+of the route's; a false transition leaves the route on its floor); `separation_m` (the floor separation that
+fits the six heights best) and `worst_departure_m` (the ride farthest from its number of floors times it).
+
+Notes from the logs: with the VN-100 and the ZED 2i's IMU the node confirms the fitted mounting (1.7 and 1.6
+degrees from it). The ZED 2i's IMU stream has gaps of 5.5 to 9.4 s; its false transition is a `ramp` of +1.03 m
+on floor 4 (1049-1131 s), which opens a sixth level. With the LiDAR's own IMU the node replaces Ouster's factory
+transform by a mounting it estimates 48.5 degrees away, after which the IMU's gravity is 3.3 degrees off the
+floors the LiDAR sees; four false `ramp` transitions follow (-4.93, -3.11, -2.51 and -3.22 m), two of them into a
+level already mapped, so two levels of the map hold more than one floor, and the arrival at the start is not
+recognised.
+
+The copies of the scripts here take the paths as arguments; with them, `score_rides.py` on the three maps gives
+this file byte for byte and `nufr_extrinsic.py` on the three pieces of `transit_4_to_2` gives `nufr/tf/R_os_imu__*`
+value for value. Same machine as above.
+
+| File | SHA-256 |
+| --- | --- |
+| `data/nufr_isec_rides.csv` | `fa23e43fb10aafad59f028d27093fdb6b96f2385a89e8d0a7cddadfdfd66317f` |
