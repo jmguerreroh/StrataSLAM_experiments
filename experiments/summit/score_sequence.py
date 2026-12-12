@@ -264,6 +264,21 @@ def umeyama_rmse(p: np.ndarray, q: np.ndarray) -> float:
     return float(np.sqrt(np.mean(np.sum(((p - mp) @ R.T + mq - q) ** 2, axis=1))))
 
 
+def output_jumps(path: Path) -> dict[str, float | int]:
+    """How far the robot StrataSLAM published in map jumped without moving (StrataSLAM ADR-0137): the largest
+    jump on one floor, the largest where the floor changed, and how many were 0.1 m or more. The file lists the
+    jumps of 0.05 m (or 1 deg) and more: 0 is under that. Empty without the file (a StrataSLAM before it)."""
+    if not path.exists():
+        return {}
+    on_floor, at_change = [0.0], [0.0]
+    with open(path, newline="") as f:
+        for r in csv.DictReader(f):
+            size = float(np.hypot(float(r["horizontal_m"]), float(r["vertical_m"])))
+            (on_floor if r["from_floor"] == r["to_floor"] else at_change).append(size)
+    return {"output_jump_max_m": max(on_floor), "output_floor_change_jump_m": max(at_change),
+            "output_jumps_over_0_1m": sum(x >= 0.1 for x in on_floor + at_change)}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("bag", type=Path)
@@ -362,6 +377,7 @@ def main() -> None:
                 on_level.append(li != lj)
         summary.update(levels_mapped=extra["levels"], loops=len(extra["loops"]),
                        collapse_rate=float(np.mean(on_level)) if on_level else 0.0)
+        summary.update(output_jumps(a.strataslam / "output_jumps.csv"))
 
     print(f"{name}: {a.bag}")
     for r in rows:
@@ -376,7 +392,8 @@ def main() -> None:
             fields = ["bag", "system", "stops", "stops_without_pose", "height_err_rmse_m", "height_err_max_m",
                       "revisit_err_mean_m", "revisit_err_max_m", "revisit_z_err_max_m", "ate_marks_m",
                       "stacked_marks_xy_m", "true_levels",
-                      "levels_mapped", "loops", "collapse_rate"]
+                      "levels_mapped", "loops", "collapse_rate",
+                      "output_jump_max_m", "output_floor_change_jump_m", "output_jumps_over_0_1m"]
             w = csv.DictWriter(f, fieldnames=fields, restval="")
             if new:
                 w.writeheader()
