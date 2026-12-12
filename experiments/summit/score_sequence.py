@@ -109,9 +109,11 @@ def still_window(wheels: np.ndarray, t: float, same_place=lambda a, b: True) -> 
     return (best[1], best[2]) if best else (t - 1.0, t + 1.0)
 
 
-def baro_levels(baro: np.ndarray, heights: dict[int, float], start_level: int) -> list[tuple[float, int | None]]:
+def baro_levels(baro: np.ndarray, heights: dict[int, float], start_level: int,
+                bands: dict[int, tuple[float, float]] | None = None) -> list[tuple[float, int | None]]:
     """The level at every barometer sample (None between levels), from its height snapped to the levels'. The
-    weather moves a barometer by decimetres in half an hour: while on a level its offset follows it slowly."""
+    weather moves a barometer by decimetres in half an hour: while on a level its offset follows it slowly. `bands`:
+    levels without a measured height, found where the barometer settles within their band (no offset tracking)."""
     t = baro[:, 0]
     h = RT_OVER_G * np.log(baro[0, 1] / baro[:, 1])
     k = max(1, round(2.0 / max(np.median(np.diff(t)), 1e-3)))  # 2 s running median: the sensor's noise
@@ -131,15 +133,17 @@ def baro_levels(baro: np.ndarray, heights: dict[int, float], start_level: int) -
             cur = near
             out.append((float(t[i]), cur))
         else:
-            out.append((float(t[i]), None))
+            band = next((lv for lv, (lo, hi) in (bands or {}).items()
+                         if lo <= z <= hi and abs(rate[i]) < LEVEL_RATE), None)
+            out.append((float(t[i]), band))
     return out
 
 
 def joy_stops_and_levels(d: dict[str, np.ndarray], marks: dict, heights: dict[int, float],  # type: ignore[no-untyped-def]
-                         start_level: int, moving: bool = False):
+                         start_level: int, moving: bool = False, bands: dict[int, tuple[float, float]] | None = None):
     """[(t0, t1, mark)], [(t, level or None)] from the joystick, the wheels and the barometer. `moving`: the presses
     were made driving over the mark, without stopping: the stop is the press's instant (t0 = t1)."""
-    timeline = baro_levels(d["baro"], heights, start_level)
+    timeline = baro_levels(d["baro"], heights, start_level, bands)
     times = np.array([t for t, _ in timeline])
     by_level: dict[int, list] = {}
     for m in marks.values():
@@ -147,8 +151,8 @@ def joy_stops_and_levels(d: dict[str, np.ndarray], marks: dict, heights: dict[in
     def level_near(t: float):  # type: ignore[no-untyped-def]
         """The barometer's level at `t`; between levels, the nearest settled one."""
         lv = timeline[int(np.argmin(np.abs(times - t)))][1]
-        if lv is None:
-            settled = [(abs(tt - t), x) for tt, x in timeline if x is not None]
+        if lv is None or lv not in heights:  # the marks are on measured levels
+            settled = [(abs(tt - t), x) for tt, x in timeline if x is not None and x in heights]
             lv = min(settled)[1] if settled else None
         return lv
 
@@ -288,8 +292,10 @@ def main() -> None:
             raise SystemExit("--joy-button needs --baro: the levels come from the barometer")
         known = {k: v for k, v in height.items() if v is not None}
         start = a.start_level if a.start_level is not None else next(k for k, v in known.items() if v == 0.0)
+        bands = {lv["id"]: (float(lv["band"][0]), float(lv["band"][1])) for lv in b["levels"]
+                 if lv.get("height") is None and lv.get("band")}
         stops, timeline = joy_stops_and_levels(joy_inputs(a.bag, a.joy_button, a.baro, a.odom, a.cache), marks,
-                                                known, start, a.moving)
+                                                known, start, a.moving, bands)
     else:
         stops, timeline = stops_and_levels(read_events(a.bag), marks)
     if not stops:

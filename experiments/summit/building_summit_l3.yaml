@@ -10,10 +10,12 @@ levels:
   - {id: 1, height: 0.0,  method: reference, notes: "P1, rooms L31xx"}
   - {id: 2, height: 3.92, method: stairs,    notes: "P2, rooms L32xx, identical to P1"}
   - {id: 3, height: 7.84, method: stairs,    notes: "P3, rooms L33xx (E4 only): 22 risers above P2, as P1 -> P2"}
-  # The outdoor mezzanine the ramps (R1, R2, prueba_00/03) go through, between P1 and P2. Not measured: about 1.0-1.5 m
-  # below P2 by the barometer (R2), the wheels x IMU pitch (prueba_03) and StrataSLAM, not half way (11 risers).
-  # Without a height it is no reference: the scores use P1 and P2 only.
-  - {id: 4, height: null, method: unmeasured, notes: "outdoor mezzanine between the ramps"}
+  # The outdoor mezzanine the ramps (R1, R2, prueba_00/03) go through, between P1 and P2: outside the building, large,
+  # joined to P1 and P2 by two ramps. A level of its own, not a landing: R1 and R2 visit three levels.
+  # Not measured: about 1.0-1.5 m below P2 by the barometer (R2), the wheels x IMU pitch (prueba_03) and StrataSLAM,
+  # not half way (11 risers). Without a height it is no height reference (the height errors use P1 and P2); `band`
+  # (m, above P1) is where the barometer finds it, so that a visit counts in the true levels.
+  - {id: 4, height: null, band: [2.2, 3.2], method: unmeasured, notes: "outdoor mezzanine between the ramps"}
 
 # One mark per floor: the tape cross 1.5 m in front of the elevator door, the robot facing the door. Each single press
 # of the joystick's event button (button 3) is a stop on the mark of the floor the barometer says. `above`: marks on
