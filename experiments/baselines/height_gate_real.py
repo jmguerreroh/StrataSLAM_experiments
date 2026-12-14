@@ -28,6 +28,14 @@ def run(d, script, *args):
     return next(csv.DictReader(io.StringIO("\n".join(ln for ln in out.splitlines() if not ln.startswith("#")))))
 
 
+def version(d, m):
+    """The StrataSLAM version that wrote the map, from its manifest."""
+    for ln in (d / m / "manifest.yaml").read_text().splitlines():
+        if ln.startswith("strataslam_version:"):
+            return ln.split(":", 1)[1].strip()
+    raise ValueError(f"{m}: no strataslam_version in its manifest")
+
+
 def row(d, rec, guard):
     m = f"{rec}_{guard}"
     if rec in ("P00", "P03"):
@@ -40,7 +48,7 @@ def row(d, rec, guard):
         r = run(d, "elevator_loops_snap.py", f"labels/{rec}.npz", m)
         lv = [float(r[k]) for k in r if k.startswith("level") and r[k]]
         err = max(abs(h - lv[0] - FLOOR * i) for i, h in enumerate(lv) if i)
-    return {"bag": BAGS[rec], "system": "StrataSLAM 0.6.0", "config": "one graph", "guard": GUARDS[guard],
+    return {"bag": BAGS[rec], "system": f"StrataSLAM {version(d, m)}", "config": "one graph", "guard": GUARDS[guard],
             "nodes": r["nodes"], "loops": r["loops"], "cross_floor": r["cross_floor"],
             "upper_floor_height_err_m": f"{err:.2f}"}
 
