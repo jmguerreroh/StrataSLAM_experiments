@@ -61,8 +61,16 @@ def stamps_of(path):
     return list(cl.strataslam(str(p))[0].values())
 
 
+def strata(m):
+    """StrataSLAM and the version that wrote the map m (relative to the campaign dir, or absolute), from its manifest."""
+    for ln in (H / m / "manifest.yaml").read_text().splitlines():
+        if ln.startswith("strataslam_version:"):
+            return "StrataSLAM " + ln.split(":", 1)[1].strip()
+    raise ValueError(f"{m}: no strataslam_version in its manifest")
+
+
 def maps(bag):
-    out = [("StrataSLAM 0.6.0", "floors", 1, f"strata/{bag}_floors"), ("StrataSLAM 0.6.0", "single", 1, f"strata/{bag}_single")]
+    out = [(strata(m), c, 1, m) for c, m in (("floors", f"strata/{bag}_floors"), ("single", f"strata/{bag}_single"))]
     for g in ("none", "odom", "imu"):
         out += [("RTAB-Map 0.23.13", CFG[g], r, f"rtabmap/runs/{bag}_{g}_r{r}/rtabmap.db") for r in (1, 2, 3)]
     out += [("S-Graphs 2.0", "default", r, f"sgraphs/runs/sg_{bag}_r{r}/dump") for r in (1, 2, 3)]
@@ -72,9 +80,10 @@ def maps(bag):
 def all_sensor_maps(bag):
     if ABL is None:
         return []
-    out = [("StrataSLAM 0.6.0", "floors" + ALL, 1, str(ABL / "maps" / f"{ABL_MAP[bag]}_LWIBC"))]
+    m = str(ABL / "maps" / f"{ABL_MAP[bag]}_LWIBC")
+    out = [(strata(m), "floors" + ALL, 1, m)]
     if bag == "E4":
-        out.append(("StrataSLAM 0.6.0", "single" + ALL, 1, "strata/E4_LWIBC_single"))
+        out.append((strata("strata/E4_LWIBC_single"), "single" + ALL, 1, "strata/E4_LWIBC_single"))
     return out
 
 
