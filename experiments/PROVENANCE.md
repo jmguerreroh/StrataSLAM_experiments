@@ -14,7 +14,7 @@ a ride the barometer measured, and none of those runs has a barometer. The paper
 
 Machine: Intel Core i9-13900H (20 threads), 64 GB, Ubuntu 24.04.5, kernel 6.8, ROS 2 Jazzy (rosbag2 0.26.11),
 GTSAM 4.2.0, GCC 13.3, Python 3.12 (NumPy 1.26.4, SciPy 1.11.4). Every run offline (rosbag or simulator), one
-thread, fixed seeds, one `ROS_DOMAIN_ID` per run; at most six runs at a time, at `nice 19`; the benchmarks alone.
+thread, fixed seeds, one `ROS_DOMAIN_ID` per run at a time, none above 101 (from 102 the DDS ports fall in the ephemeral range, where a run can hang); at most six runs at a time, at `nice 19`; the benchmarks alone.
 
 | Data | Command |
 | --- | --- |

@@ -25,7 +25,7 @@ run() {  # run <variant> <scale> <variable> <domain base>
 i=0
 for j in "${jobs_[@]}"; do
   read -r name scale var <<< "$j"
-  run "$name" "$scale" "$var" $((160 + 10 * (i % 2))) &
+  run "$name" "$scale" "$var" $((80 + 10 * (i % 2))) &
   i=$((i + 1))
   (( i % 2 == 0 )) && wait
 done

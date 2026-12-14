@@ -13,7 +13,7 @@ while [ $i -lt ${#jobs[@]} ]; do
     [ $i -ge ${#jobs[@]} ] && break
     set -- ${jobs[$i]}
     name="${1}_${2}_r${3}"
-    nice -n 19 taskset -c ${cores[$slot]} "$HERE/run_one.sh" "$BAGS/$1" "$2" "$ROOT/$name" $((140 + slot)) &
+    nice -n 19 taskset -c ${cores[$slot]} "$HERE/run_one.sh" "$BAGS/$1" "$2" "$ROOT/$name" $((60 + slot)) &
     pids+=($!); i=$((i + 1))
   done
   wait "${pids[@]}"

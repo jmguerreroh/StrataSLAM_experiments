@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Sensor ablation on the Summit XL recordings: every sequence mapped with a subset of its sensors, and scored.
 
-  sensor_ablation.py <summit bag dir> <out_dir> [--profile P] [--configs L,LW,...] [--jobs 3] [--domain-base 140]
+  sensor_ablation.py <summit bag dir> <out_dir> [--profile P] [--configs L,LW,...] [--jobs 3] [--domain-base 20]
                      [--cache-dir D] [Seq ...]
 
 Sequences (the authors' recordings, Robotnik Summit XL with a 3D LiDAR, wheel odometry, its IMU and a ZED 2 with its
@@ -23,6 +23,7 @@ first run).
 import argparse
 import csv
 import os
+import queue
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -63,6 +64,26 @@ def ablated(profile: dict, config: str, map_dir: Path) -> dict:
     return p
 
 
+def domain_pool(base: int, jobs: int) -> queue.Queue[int]:
+    """One ROS_DOMAIN_ID per worker, taken by a run and given back when it ends: no two runs at a time share one.
+    Domains above 101 are refused: from 102 the DDS ports fall in the ephemeral range (32768-60999), where another
+    program can hold one and a run hangs."""
+    if base < 0 or base + jobs - 1 > 101:
+        raise SystemExit(f"ROS_DOMAIN_ID {base}-{base + jobs - 1}: keep them within 0-101")
+    pool: queue.Queue[int] = queue.Queue()
+    for d in range(base, base + jobs):
+        pool.put(d)
+    return pool
+
+
+def with_domain(pool: queue.Queue[int], f, *args):
+    d = pool.get()
+    try:
+        return f(*args, d)
+    finally:
+        pool.put(d)
+
+
 def run(bag: Path, profile: dict, name: str, out: Path, domain: int) -> Path:
     map_dir = out / "maps" / name
     prof = out / "profiles" / f"{name}.yaml"
@@ -99,7 +120,7 @@ def main() -> None:
     ap.add_argument("--profile", type=Path, default=HERE / "profiles" / "summit_lidar_camera_baro.yaml")
     ap.add_argument("--configs", default=",".join(CONFIGS))
     ap.add_argument("--jobs", type=int, default=3)
-    ap.add_argument("--domain-base", type=int, default=140)
+    ap.add_argument("--domain-base", type=int, default=20, help="ROS_DOMAIN_ID of the first worker (one per worker)")
     ap.add_argument("--cache-dir", type=Path, default=None)
     a = ap.parse_args()
     base = yaml.safe_load(a.profile.read_text())
@@ -107,14 +128,13 @@ def main() -> None:
     cache_dir = a.cache_dir or a.out / "cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
     jobs = [(s, c) for s in a.sequences for c in configs]
-    if a.domain_base + len(jobs) > 232:
-        raise SystemExit("ROS_DOMAIN_ID must stay below 232")
+    pool = domain_pool(a.domain_base, a.jobs)
 
     def one(k: int) -> tuple[str, str, Path]:
         seq, cfg = jobs[k]
         name = f"{seq}_{cfg}"
         prof = ablated(base, cfg, a.out / "maps" / name)
-        return seq, cfg, run(a.bags / SEQUENCES[seq][0], prof, name, a.out, a.domain_base + k)
+        return seq, cfg, with_domain(pool, run, a.bags / SEQUENCES[seq][0], prof, name, a.out)
 
     with ThreadPoolExecutor(max_workers=a.jobs) as ex:
         maps = list(ex.map(one, range(len(jobs))))

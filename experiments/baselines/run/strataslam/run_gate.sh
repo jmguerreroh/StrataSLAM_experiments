@@ -27,7 +27,7 @@ PY
     nice -n 19 ros2 launch strataslam_ros strataslam.launch.py profile:="$T/$1.yaml" bag:="$S/$2" > "$T/$1.log" 2>&1
   echo "EXIT=$?" >> "$T/$1.log"
 }
-d=160; running=0
+d=70; running=0  # domains 70-85: from 102 the DDS ports fall in the ephemeral range
 for s in P00 P03 E3 EA RR E4 E1 E2; do for g in gate nogate; do
   [ $g = gate ] && G=1.5 || G=0
   one ${s}_$g "${BAG[$s]}" $d $G & d=$((d+1)); running=$((running+1))

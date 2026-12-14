@@ -7,7 +7,7 @@ for wave in "prueba_00 1|prueba_03 1|prueba_00 2" "prueba_03 2|prueba_00 3|prueb
   IFS='|' read -ra jobs <<< "$wave"; pids=()
   for slot in 0 1 2; do
     set -- ${jobs[$slot]}
-    nice -n 19 taskset -c ${cores[$slot]} "$HERE/run_one.sh" "$BAGS/$1" imu "$ROOT/${1}_imu_r$2" $((146 + slot)) &
+    nice -n 19 taskset -c ${cores[$slot]} "$HERE/run_one.sh" "$BAGS/$1" imu "$ROOT/${1}_imu_r$2" $((66 + slot)) &
     pids+=($!)
   done
   wait "${pids[@]}"; echo "wave done $(date +%T)"

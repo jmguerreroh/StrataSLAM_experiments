@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs StrataSLAM offline (one thread) on every Elevator-VIGS sequence and scores it with the dataset's protocol.
 
-  elevator_vigs_batch.py <Elevator-VIGS-ros2 dir> <profile.yaml> <out_dir> [--jobs 8] [--domain-base 100] [Seq ...]
+  elevator_vigs_batch.py <Elevator-VIGS-ros2 dir> <profile.yaml> <out_dir> [--jobs 8] [--domain-base 40] [Seq ...]
 
 The protocol is the dataset authors' (Elevator-VIGS paper, arXiv 2609.23491, Appendix D.1), so the numbers compare
 with their Table 9. Real sequences: the median height of the method's poses inside each still window of
@@ -20,6 +20,7 @@ import argparse
 import csv
 import json
 import os
+import queue
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -31,6 +32,26 @@ import yaml
 H = {"Office1": 14.27, "Office2": 16.78, "Station1": -7.29, "Residential1": 19.79, "Residential2": 49.98,
      "Campus1": 13.65, "Campus2": 15.07, "Campus3": 15.97}
 NEAREST_MAX_S = 5.0  # a window with no pose takes the nearest one within this (Appendix D.1)
+
+
+def domain_pool(base: int, jobs: int) -> queue.Queue[int]:
+    """One ROS_DOMAIN_ID per worker, taken by a run and given back when it ends: no two runs at a time share one.
+    Domains above 101 are refused: from 102 the DDS ports fall in the ephemeral range (32768-60999), where another
+    program can hold one and a run hangs."""
+    if base < 0 or base + jobs - 1 > 101:
+        raise SystemExit(f"ROS_DOMAIN_ID {base}-{base + jobs - 1}: keep them within 0-101")
+    pool: queue.Queue[int] = queue.Queue()
+    for d in range(base, base + jobs):
+        pool.put(d)
+    return pool
+
+
+def with_domain(pool: queue.Queue[int], f, *args):
+    d = pool.get()
+    try:
+        return f(*args, d)
+    finally:
+        pool.put(d)
 
 
 def run(seq_dir: Path, profile: Path, out: Path, domain: int) -> Path:
@@ -131,14 +152,15 @@ def main() -> None:
     ap.add_argument("profile", type=Path)
     ap.add_argument("out", type=Path)
     ap.add_argument("--jobs", type=int, default=8)
-    ap.add_argument("--domain-base", type=int, default=100, help="ROS_DOMAIN_ID of the first run (one per run)")
+    ap.add_argument("--domain-base", type=int, default=40, help="ROS_DOMAIN_ID of the first worker (one per worker)")
     ap.add_argument("seqs", nargs="*")
     a = ap.parse_args()
     seqs = sorted(p for arm in ("real", "sim") for p in (a.root / arm).iterdir() if (p / "bag").exists())
     if a.seqs:
         seqs = [s for s in seqs if s.name in a.seqs]
+    pool = domain_pool(a.domain_base, a.jobs)
     with ThreadPoolExecutor(max_workers=a.jobs) as ex:
-        maps = list(ex.map(lambda i_s: run(i_s[1], a.profile, a.out, a.domain_base + i_s[0]), enumerate(seqs)))
+        maps = list(ex.map(lambda s: with_domain(pool, run, s, a.profile, a.out), seqs))
     rows = [score(s, m) for s, m in zip(seqs, maps)]
     keys = ["arm", "seq", "status", "kind", "keyframes", "levels", "true_levels", "truth_m", "est_m", "err_m",
             "gap_s", "ate_m", "ate_se3_m"]

@@ -27,7 +27,7 @@ J=(); for s in E1 E2 E3 E4 RR; do for m in floors single; do
   profile $P/summit_lidar.yaml ${s}_$m $m; J+=("${s}_$m:$S/${BAG[$s]}")
 done; done
 profile $P/summit_lidar_camera_baro.yaml E4_LWIBC_single single fuse_on_save=false; J+=("E4_LWIBC_single:$S/${BAG[E4]}")
-d=150; running=0
+d=50; running=0  # domains 50-60: from 102 the DDS ports fall in the ephemeral range
 for j in "${J[@]}"; do
   $HERE/run.sh $T ${j%%:*} ${j#*:} $d & d=$((d+1)); running=$((running+1))
   if [ $running -ge 5 ]; then wait -n; running=$((running-1)); fi
