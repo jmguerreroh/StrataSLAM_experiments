@@ -37,8 +37,8 @@ licence stated) are not redistributed here: only the tools that download or conv
 | `data/baselines/height_gate_real.csv` | Output of `baselines/height_gate_real.py`: the eight Summit XL recordings with every floor in one graph, without a guard and with the 1.5 m height gate (loop closures between floors, height error of the upper floors). |
 | `data/public_gt.csv` | Output of `score_public_gt.py` on Odyssey (ParkingGarage1-3, UndergroundCarPark1) and VBR (`diag_train0`). |
 | `data/nufr_isec_rides.csv` | Output of `nufr/score_rides.py` on NUFR-M3F's ISEC sequence, one row per IMU. |
-| `data/evigs_results.csv`, `data/evigs_transitions.csv` | Output of `elevator_vigs_batch.py` (per sequence; per floor change). |
-| `data/baselines/elevator_vigs_table9_{real,sim}.csv` | The per-sequence values of the other methods, from Table 9 of the Elevator-VIGS paper (arXiv 2609.23491). |
+| `data/evigs_results.csv`, `data/evigs_transitions.csv` | Output of `elevator_vigs_batch.py` (per sequence) and `evigs_transitions.py` on its maps (per floor change). |
+| `data/baselines/elevator_vigs_table9_{real,sim}.csv` | The per-sequence values of the other methods, from Table 9 of the Elevator-VIGS paper (arXiv 2609.23491); StrataSLAM's columns written from `data/evigs_results.csv` by `baselines/table9.py`. |
 | `data/real_prueba03_cloud.npz`, `data/real_prueba03_keyframes.csv` | Output of `export_real_collapse.py` on the bag `prueba_03`. |
 | `data/sensor_ablation.csv` | Output of `sensor_ablation.py` (per sequence, configuration and map, unfused and fused). |
 | `data/sensitivity.csv` | Output of `sensitivity/sensitivity_table.py`: per variant, the Elevator-VIGS errors summed, levels right, sequences changed against the base, the largest change, and the sequences changed by over 1 m or in their number of levels. |
