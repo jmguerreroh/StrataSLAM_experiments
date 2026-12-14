@@ -7,8 +7,8 @@ produced each of them, with the SHA-256 of every data file.
 
 | Path | What it is |
 | --- | --- |
-| `StrataSLAM/` | StrataSLAM itself, as a git submodule pinned to its release v0.6.0 (`addd7ba`), unmodified. |
-| `patches/experiment_options.patch` | What only the evaluation needs, on top of v0.6.0 (below). |
+| `StrataSLAM/` | StrataSLAM itself, as a git submodule pinned to its release v0.9.1 (`78944a7`), unmodified. |
+| `patches/experiment_options.patch` | What only the evaluation needs, on top of v0.9.1 (below). |
 | `setup.sh` | Fetches the submodule and applies the patch; running it again does nothing. |
 | `experiments/` | The data, the scripts that produced and scored them, the profiles, and the provenance. |
 
@@ -30,7 +30,7 @@ evaluation compares it with, and the evaluation code that StrataSLAM later remov
 - Their tests, and StrataSLAM's results and scenario reports regenerated with S04 and the ablation
   (`docs/results.md`, `docs/scenarios.md`, `scripts/make_results.sh`).
 
-With none of them set, the mapping path is v0.6.0's: when StrataSLAM removed them (ADR-0079) it checked that the
+With none of them set, the mapping path is v0.9.1's: when StrataSLAM removed them (ADR-0079) it checked that the
 scenarios and the recordings map the same without them. [`experiments/NOTES.md`](experiments/NOTES.md) gives the design and results of each option.
 
 ## Getting started
@@ -42,9 +42,9 @@ StrataSLAM_experiments/setup.sh
 cd .. && colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release
 ```
 
-StrataSLAM's [installation guide](https://github.com/EasyNavigation/StrataSLAM/blob/v0.6.0/docs/user/install.md) lists
+StrataSLAM's [installation guide](https://github.com/EasyNavigation/StrataSLAM/blob/v0.9.1/docs/user/install.md) lists
 the dependencies (`StrataSLAM/scripts/install_deps.sh ros` installs them). [`experiments/README.md`](experiments/README.md)
-says how to reproduce each table. The CI builds the patched v0.6.0 and runs its tests on ROS 2 Jazzy and Lyrical.
+says how to reproduce each table. The CI builds the patched v0.9.1 and runs its tests on ROS 2 Jazzy and Lyrical.
 
 ## History
 

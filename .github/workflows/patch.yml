@@ -1,6 +1,6 @@
 name: StrataSLAM + experiment options
 
-# The experiment options applied to the pinned StrataSLAM (the submodule, tag v0.6.0), built and tested as StrataSLAM's
+# The experiment options applied to the pinned StrataSLAM (the submodule, tag v0.9.1), built and tested as StrataSLAM's
 # own ROS 2 workflow does: a ROS 2 container, colcon build of the five packages, colcon test. Lyrical skips the
 # scenarios' acceptance (Scenario.*), as StrataSLAM's Lyrical workflow does.
 

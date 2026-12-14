@@ -1,6 +1,6 @@
 # StrataSLAM experiments
 
-The data of StrataSLAM's evaluation and the scripts that produced and scored them. They run on StrataSLAM v0.6.0 (the
+The data of StrataSLAM's evaluation and the scripts that produced and scored them. They run on StrataSLAM v0.9.1 (the
 submodule `../StrataSLAM`) with `../patches/experiment_options.patch` applied by `../setup.sh` (see the
 [repository's README](../README.md)), which adds debug controls a user never sets:
 
@@ -10,7 +10,7 @@ submodule `../StrataSLAM`) with `../patches/experiment_options.patch` applied by
 | Missing and wrong heights | runner `--no-height-sensors`, `--accel-bias sigma` | E1 |
 | Two fixes of the single-map control (a keyframe inserted twice, an unlinked keyframe left as an island) | `backend.cpp` | E1 |
 | A vertical drift of the odometry | `SystemTuning::debug_vertical_drift`; runner `--vertical-drift fraction` | [E2](NOTES.md#e2--a-vertical-drift-of-the-odometry) |
-| The negative control S04, a single map without the floor gate | `BackendConfig::debug_disable_floor_gating` | StrataSLAM's ADR-0079 removed it |
+| The negative control S04, a single map without the floor gate | `BackendConfig::debug_disable_floor_gating`; exempt from the per-scenario checks of StrataSLAM's ADR-0099 (one floor per level, no false loop, placement), which came after v0.6.0 and which the control is to fail | StrataSLAM's ADR-0079 removed it |
 | The fusion ablation (`se3soft` and `euler`) | `strataslam fuse --formulation`, `strataslam_fusion_ablation*`, `strataslam_tools/bench/fusion_ablation.py` | StrataSLAM's ADR-0079 removed it |
 
 Per-recording numbers removed from StrataSLAM's ADRs are in [ADR_RESULTS.md](ADR_RESULTS.md).
