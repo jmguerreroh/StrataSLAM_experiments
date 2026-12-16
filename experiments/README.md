@@ -1,6 +1,6 @@
 # StrataSLAM experiments
 
-The data of StrataSLAM's evaluation and the scripts that produced and scored them. They run on StrataSLAM v0.9.1 (the
+The data of StrataSLAM's evaluation and the scripts that produced and scored them. They run on StrataSLAM v0.9.2 (the
 submodule `../StrataSLAM`) with `../patches/experiment_options.patch` applied by `../setup.sh` (see the
 [repository's README](../README.md)), which adds debug controls a user never sets:
 

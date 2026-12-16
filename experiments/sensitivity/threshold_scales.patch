@@ -1,5 +1,5 @@
 diff --git a/strataslam_core/include/strataslam/floors/floor_manager.hpp b/strataslam_core/include/strataslam/floors/floor_manager.hpp
-index b592960..2207831 100644
+index 97c7dd3..05f570c 100644
 --- a/strataslam_core/include/strataslam/floors/floor_manager.hpp
 +++ b/strataslam_core/include/strataslam/floors/floor_manager.hpp
 @@ -1,4 +1,5 @@
@@ -37,7 +37,7 @@ index cac72c1..f51f500 100644
    /// `gyro_snap_fraction` of the gyroscope's turn snapped to a wrong match: it takes the
    /// gyroscope's rotation and the registration solves the translation only. Well above what the
 diff --git a/strataslam_core/src/floor_manager.cpp b/strataslam_core/src/floor_manager.cpp
-index cc75bda..f568070 100644
+index c2e93cc..48bea4a 100644
 --- a/strataslam_core/src/floor_manager.cpp
 +++ b/strataslam_core/src/floor_manager.cpp
 @@ -1,3 +1,4 @@
@@ -45,29 +45,28 @@ index cc75bda..f568070 100644
  #include "strataslam/floors/floor_manager.hpp"
  
  #include <algorithm>
-@@ -14,7 +15,12 @@ namespace {
- constexpr Timestamp kAzHistory = 60'000'000'000;
- /// m/s^2, spread of the vertical acceleration over 1 s that a cabin stays under (0.1-0.4 on
- /// recorded rides; the steps of a walk or a stair jolt it by 0.5-4.4).
--constexpr double kCabinSpread = 0.45;
+@@ -10,14 +11,19 @@ namespace strataslam {
+ 
+ namespace {
+ 
 +// SENSITIVITY (experiment only): a threshold scaled by the environment variable STRATA_SENS_<NAME>.
 +inline double sens_scale(const char* name) {
 +  const char* v = std::getenv(name);
 +  return v ? std::atof(v) : 1.0;
 +}
+ constexpr double kRideMinSpeed = 0.3;  // m/s pushed: slower is not a cabin moving
+-constexpr double kBrakeShare = 0.6;    // of the push, braked: the cabin has stopped
++const double kBrakeShare = 0.6 * sens_scale("STRATA_SENS_BRAKE_SHARE");  // of the push, braked: the cabin has stopped
+ /// ns of vertical acceleration kept on a floor: a ride whose push stayed under the departure
+ /// threshold is found back from its brake (a gentle start: 17 s before it on a recorded ride).
+ constexpr Timestamp kAzHistory = 60'000'000'000;
+ /// m/s^2, spread of the vertical acceleration over 1 s that a cabin stays under (0.1-0.4 on
+ /// recorded rides; the steps of a walk or a stair jolt it by 0.5-4.4).
+-constexpr double kCabinSpread = 0.45;
 +const double kCabinSpread = 0.45 * sens_scale("STRATA_SENS_CABIN_SPREAD");
  /// A climb the odometry measures is as uncertain: stairs measured by the odometry differ by a
  /// fifth of a storey (ADR-0073), the simulator's LiDAR odometry measures them 6-8 % short (audit
  /// MULTI-06); a level reached by stairs after stairs is known to the sum of them.
-@@ -835,7 +841,7 @@ FloorEvent FloorManager::update_in_transition(const FloorSample& s, const Motion
-   // vibration of a cruising cabin (+-0.16 on one, which counted as push and brake alike kept its
-   // 50 m ride from ever stopping).
-   constexpr double kPulseAccel = 0.2;
--  constexpr double kBrakeShare = 0.6;  // of the push, braked: the cabin has stopped
-+  const double kBrakeShare = 0.6 * sens_scale("STRATA_SENS_BRAKE_SHARE");  // of the push, braked: the cabin has stopped
-   // Its accelerations are measured from the one before the onset, what the bias estimate left: it
-   // drifts while the person walks (a recorded ride: to -0.13 m/s^2 in 70 s, the cabin then read
-   // +0.12 at rest, never calm, and a -18 m ride was integrated through the walk out, -4.1 m).
 diff --git a/strataslam_core/src/slam_system.cpp b/strataslam_core/src/slam_system.cpp
 index ca605d9..97272f8 100644
 --- a/strataslam_core/src/slam_system.cpp

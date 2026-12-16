@@ -1,8 +1,8 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index 1e863ef..ca306de 100644
+index 2780216..59cc21a 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
-@@ -431,12 +431,6 @@
+@@ -442,12 +442,6 @@
  
  ### Removed
  
@@ -16,7 +16,7 @@ index 1e863ef..ca306de 100644
    templates cover them with their topics and frames (`ground_lidar` or `ground_lidar_camera_imu`), and an
    IMU whose TF is turned about the vertical is learned from the motion (ADR-0058). The ADRs that name them record the
 diff --git a/README.md b/README.md
-index d08406d..1efb3a5 100644
+index 3f81a3b..2422f87 100644
 --- a/README.md
 +++ b/README.md
 @@ -122,7 +122,7 @@ its reason) in [docs/decisions.md](docs/decisions.md).
@@ -41,7 +41,7 @@ index d08406d..1efb3a5 100644
  real-data and performance figures, one row per measurement, taken from the same script's output.
  
 diff --git a/docs/decisions.md b/docs/decisions.md
-index 81a2cd7..b09e4d7 100644
+index 39b3d7b..f301bcd 100644
 --- a/docs/decisions.md
 +++ b/docs/decisions.md
 @@ -1490,30 +1490,6 @@ collapses, but the floor height error passes in 4 and 3 of 5 runs at 640x480 and
@@ -245,7 +245,7 @@ index cff0e03..fba4bba 100755
      "S06": [("floor_height_err_m", True), ("floors", True)],
      "S07": [("fused_trans_err_m", True), ("fused_rot_err_deg", True), ("without_anchors_trans_err_m", True),
 diff --git a/strataslam_core/CMakeLists.txt b/strataslam_core/CMakeLists.txt
-index bfb0953..19ffe64 100644
+index 7266398..a2e85a2 100644
 --- a/strataslam_core/CMakeLists.txt
 +++ b/strataslam_core/CMakeLists.txt
 @@ -131,7 +131,7 @@ endforeach()
@@ -1670,7 +1670,7 @@ index 4203b66..253a00f 100644
                                                       std::make_shared<RclcppLogger>(get_logger()));
      if (map_to_load_) {
 diff --git a/strataslam_sim/CMakeLists.txt b/strataslam_sim/CMakeLists.txt
-index bd8c964..ad15a31 100644
+index 0e86bec..ada0578 100644
 --- a/strataslam_sim/CMakeLists.txt
 +++ b/strataslam_sim/CMakeLists.txt
 @@ -30,6 +30,11 @@ add_executable(strataslam_probe_scenario tools/probe_scenario.cpp)
@@ -2235,7 +2235,7 @@ index 0000000..7f5e382
 +if __name__ == "__main__":
 +    sys.exit(main())
 diff --git a/strataslam_tools/pyproject.toml b/strataslam_tools/pyproject.toml
-index 64ba50f..2419dca 100644
+index 6aee87e..ecb4ea9 100644
 --- a/strataslam_tools/pyproject.toml
 +++ b/strataslam_tools/pyproject.toml
 @@ -29,7 +29,7 @@ line-length = 100

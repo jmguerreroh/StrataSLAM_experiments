@@ -11,7 +11,7 @@ repository-code: "https://github.com/jmguerreroh/StrataSLAM_experiments"
 references:
   - type: software
     title: "StrataSLAM: open multi-floor 3D SLAM for ROS 2"
-    version: 0.9.1
+    version: 0.9.2
     doi: 10.5281/zenodo.24682464
     repository-code: "https://github.com/EasyNavigation/StrataSLAM"
     authors:
