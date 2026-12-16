@@ -1,8 +1,8 @@
 {
   "context": {
-    "date": "2026-12-14T18:35:34+01:00",
+    "date": "2026-12-16T02:53:04+01:00",
     "host_name": "xps15",
-    "executable": "/home/jmguerrero/.cache/strataslam_wt/exp09/build/strataslam_sim/strataslam_benchmarks",
+    "executable": "/home/jmguerrero/.cache/strataslam_wt/exp092/build/strataslam_sim/strataslam_benchmarks",
     "num_cpus": 20,
     "mhz_per_cpu": 5200,
     "cpu_scaling_enabled": true,
@@ -32,7 +32,7 @@
         "num_sharing": 20
       }
     ],
-    "load_avg": [7.25879,11.5112,9.41602],
+    "load_avg": [1.58301,4.23975,5.74756],
     "library_build_type": "release"
   },
   "benchmarks": [
@@ -45,9 +45,9 @@
       "repetitions": 1,
       "repetition_index": 0,
       "threads": 1,
-      "iterations": 54,
-      "real_time": 1.3072275351852888e+01,
-      "cpu_time": 1.3071778944444445e+01,
+      "iterations": 55,
+      "real_time": 1.2579662363648161e+01,
+      "cpu_time": 1.2579831763636362e+01,
       "time_unit": "ms",
       "features": 7.8300000000000000e+02
     },
@@ -61,11 +61,11 @@
       "repetition_index": 0,
       "threads": 1,
       "iterations": 3,
-      "real_time": 6.6332770333398614e+01,
-      "cpu_time": 6.6323473333333553e+01,
+      "real_time": 6.3113588994989790e+01,
+      "cpu_time": 6.3111314333333574e+01,
       "time_unit": "ms",
-      "items_per_second": 1.8093141684075392e+03,
-      "time_per_frame": 5.5269561111111285e-04
+      "items_per_second": 1.9014023280548201e+03,
+      "time_per_frame": 5.2592761944444651e-04
     },
     {
       "name": "BM_LidarFrontend_64beams/iterations:2",
@@ -77,11 +77,11 @@
       "repetition_index": 0,
       "threads": 1,
       "iterations": 2,
-      "real_time": 2.8731150599969624e+02,
-      "cpu_time": 2.6376945100000017e+02,
+      "real_time": 2.6666704750095960e+02,
+      "cpu_time": 2.4228854700000002e+02,
       "time_unit": "ms",
-      "items_per_second": 2.2747137612990659e+02,
-      "time_per_scan": 4.3961575166666690e-03
+      "items_per_second": 2.4763861413556620e+02,
+      "time_per_scan": 4.0381424500000006e-03
     },
     {
       "name": "BM_Isam2KeyframeUpdate/iterations:3",
@@ -93,10 +93,10 @@
       "repetition_index": 0,
       "threads": 1,
       "iterations": 3,
-      "real_time": 3.7663732333385269e+01,
-      "cpu_time": 3.7614855999999953e+01,
+      "real_time": 3.0260153665343143e+01,
+      "cpu_time": 3.0255529000000024e+01,
       "time_unit": "ms",
-      "time_per_keyframe": 9.4037139999999882e-05
+      "time_per_keyframe": 7.5638822500000071e-05
     }
   ]
 }

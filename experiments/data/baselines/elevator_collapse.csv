@@ -1,6 +1,6 @@
 bag,system,config,run,nodes,loops,cross_floor,gap_m,gap_measured_m
-summit_20261110_150200_ascensor,StrataSLAM 0.9.1,floors,1,342,21,0,3.61,3.92
-summit_20261110_150200_ascensor,StrataSLAM 0.9.1,single,1,333,29,11,-0.01,3.92
+summit_20261110_150200_ascensor,StrataSLAM 0.9.2,floors,1,342,21,0,3.61,3.92
+summit_20261110_150200_ascensor,StrataSLAM 0.9.2,single,1,333,29,11,-0.01,3.92
 summit_20261110_150200_ascensor,RTAB-Map 0.23.13,ICP+IMU,1,179,24,17,-0.01,3.92
 summit_20261110_150200_ascensor,RTAB-Map 0.23.13,ICP+IMU,2,173,22,15,-0.01,3.92
 summit_20261110_150200_ascensor,RTAB-Map 0.23.13,ICP+IMU,3,178,51,17,0.13,3.92

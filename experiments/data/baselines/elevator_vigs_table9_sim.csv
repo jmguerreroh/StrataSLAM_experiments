@@ -1,5 +1,5 @@
 # Elevator-VIGS (arXiv 2609.23491 v1) Table 9b, simulated sequences, ATE RMSE [cm], Sim(3) alignment on the whole trajectory ("F" = failed).
-# StrataSLAM: StrataSLAM 0.9.1 (../evigs_results.csv), keyframes; Sim(3) as theirs and SE(3) as in our paper. Transcribed 2026-11-14, StrataSLAM columns 2026-12-05.
+# StrataSLAM: StrataSLAM 0.9.2 (../evigs_results.csv), keyframes; Sim(3) as theirs and SE(3) as in our paper. Transcribed 2026-11-14, StrataSLAM columns 2026-12-05.
 seq,strataslam_sim3,strataslam_se3,elevator_vigs,elevator_lio,ultrafusion_lio,ct_lio,fast_lio2,ultrafusion_vio,vins_mono
 Office1-E,9.7,10.0,13,6.4,129,157,155,16,6.9
 Office1-M,121.0,122.5,13,F,F,616,605,179,79
@@ -14,6 +14,6 @@ Factory-E,12.9,13.1,11,3.8,140,237,239,82,17
 Factory-M,25.6,31.5,88,15,911,916,931,363,830
 Factory-H,68.8,134.4,60,F,1920,2130,2140,974,867
 Office1-Walk,12.0,12.1,7.8,0.5,0.8,0.6,0.6,21,15
-Office2-Walk,10.5,10.5,2.4,0.9,1.0,1.0,1.0,65,28
+Office2-Walk,10.8,10.8,2.4,0.9,1.0,1.0,1.0,65,28
 Mall-Walk,9.1,9.3,3.6,1.0,1.1,1.1,1.0,33,37
 Factory-Walk,20.3,20.3,6.5,1.0,1.1,1.0,1.0,20,12

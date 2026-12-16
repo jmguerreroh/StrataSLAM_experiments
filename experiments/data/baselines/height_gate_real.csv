@@ -1,17 +1,17 @@
 bag,system,config,guard,nodes,loops,cross_floor,upper_floor_height_err_m
-prueba_00,StrataSLAM 0.9.1,one graph,none,1071,26,2,3.87
-prueba_00,StrataSLAM 0.9.1,one graph,1.5 m height gate,1071,26,2,3.87
-prueba_03,StrataSLAM 0.9.1,one graph,none,1066,21,4,4.43
-prueba_03,StrataSLAM 0.9.1,one graph,1.5 m height gate,1066,20,0,1.41
-summit_20261202_161738,StrataSLAM 0.9.1,one graph,none,3371,153,0,0.08
-summit_20261202_161738,StrataSLAM 0.9.1,one graph,1.5 m height gate,3371,138,0,0.74
-summit_20261110_150200_ascensor,StrataSLAM 0.9.1,one graph,none,343,27,7,3.77
-summit_20261110_150200_ascensor,StrataSLAM 0.9.1,one graph,1.5 m height gate,342,21,0,0.04
-summit_20261130_101934_E1,StrataSLAM 0.9.1,one graph,none,2499,232,112,3.91
-summit_20261130_101934_E1,StrataSLAM 0.9.1,one graph,1.5 m height gate,2502,133,0,0.37
-summit_20261201_114831_E2,StrataSLAM 0.9.1,one graph,none,2511,224,116,3.90
-summit_20261201_114831_E2,StrataSLAM 0.9.1,one graph,1.5 m height gate,2514,177,0,0.58
-summit_20261203_120119_E3,StrataSLAM 0.9.1,one graph,none,2769,240,149,3.93
-summit_20261203_120119_E3,StrataSLAM 0.9.1,one graph,1.5 m height gate,2769,181,0,1.46
-summit_20261203_113920_E4,StrataSLAM 0.9.1,one graph,none,3156,230,117,7.83
-summit_20261203_113920_E4,StrataSLAM 0.9.1,one graph,1.5 m height gate,3158,178,0,0.29
+prueba_00,StrataSLAM 0.9.2,one graph,none,1071,26,2,3.87
+prueba_00,StrataSLAM 0.9.2,one graph,1.5 m height gate,1071,26,2,3.87
+prueba_03,StrataSLAM 0.9.2,one graph,none,1066,21,4,4.43
+prueba_03,StrataSLAM 0.9.2,one graph,1.5 m height gate,1066,20,0,1.41
+summit_20261202_161738,StrataSLAM 0.9.2,one graph,none,3371,153,0,0.08
+summit_20261202_161738,StrataSLAM 0.9.2,one graph,1.5 m height gate,3371,138,0,0.74
+summit_20261110_150200_ascensor,StrataSLAM 0.9.2,one graph,none,343,27,7,3.77
+summit_20261110_150200_ascensor,StrataSLAM 0.9.2,one graph,1.5 m height gate,342,21,0,0.04
+summit_20261130_101934_E1,StrataSLAM 0.9.2,one graph,none,2499,232,112,3.91
+summit_20261130_101934_E1,StrataSLAM 0.9.2,one graph,1.5 m height gate,2502,133,0,0.37
+summit_20261201_114831_E2,StrataSLAM 0.9.2,one graph,none,2511,224,116,3.90
+summit_20261201_114831_E2,StrataSLAM 0.9.2,one graph,1.5 m height gate,2514,177,0,0.58
+summit_20261203_120119_E3,StrataSLAM 0.9.2,one graph,none,2769,240,149,3.93
+summit_20261203_120119_E3,StrataSLAM 0.9.2,one graph,1.5 m height gate,2769,181,0,1.46
+summit_20261203_113920_E4,StrataSLAM 0.9.2,one graph,none,3156,230,117,7.83
+summit_20261203_113920_E4,StrataSLAM 0.9.2,one graph,1.5 m height gate,3158,178,0,0.29
