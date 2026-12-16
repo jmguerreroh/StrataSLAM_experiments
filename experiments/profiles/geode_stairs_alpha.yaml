@@ -1,0 +1,45 @@
+# GEODE (PengYu-Team), Stairs_Alpha: hand-held rig Alpha, Velodyne VLP-16 (10 Hz, points with ring and time) and an Xsens
+# MTi-30 (100 Hz, /imu/data, frame imu_link, z up). No barometer, no camera used (stereo, no depth), no TF in the bag:
+# velodyne -> imu_link is a /tf_static message that public_gt/geode/geode_to_rosbag.sh adds. The base is
+# the LiDAR. A stairwell walked 23 m down without stopping and back up.
+strataslam:
+  version: 1
+
+robot:
+  platform: handheld
+  base_frame: velodyne
+  odom_frame: odom
+  map_frame: map
+
+sensors:
+  camera:
+    enabled: false
+  lidar:
+    enabled: true
+    topic: /velodyne_points
+    type: 3d
+    min_range: 0.5
+    max_range: 50.0
+    deskew: auto
+  imu:
+    enabled: true
+    topic: /imu/data
+    floor_changes: true
+  barometer:
+    enabled: false
+  external_odometry:
+    enabled: false
+
+fusion:
+  colorize_cloud: false
+
+multifloor:
+  mode: floors
+  floor_height_prior: null
+
+output:
+  voxel_size: 0.1
+  map_dir: ~/strataslam_maps/geode_alpha_{date}_{time}
+
+runtime:
+  threads: 1  # offline: the same result run after run (ADR-0029)

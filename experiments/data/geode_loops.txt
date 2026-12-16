@@ -1,0 +1,6 @@
+map_stairs_alpha_floors: levels 2, loops 3, matched 3, joining heights 0
+map_stairs_alpha_single: levels 1, loops 3, matched 3, joining heights 0
+map_stairs_alpha_gate: levels 1, loops 3, matched 3, joining heights 0
+map_stairs_beta_floors: levels 4, loops 0, matched 0, joining heights 0
+map_stairs_beta_single: levels 1, loops 0, matched 0, joining heights 0
+map_stairs_beta_gate: levels 1, loops 0, matched 0, joining heights 0
