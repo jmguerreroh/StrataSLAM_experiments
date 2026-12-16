@@ -40,14 +40,15 @@ def main(src, dst):
                     continue
                 m = ros1.deserialize_ros1(raw, c.msgtype)
                 pts = m.points
-                stamp_ns = m.header.stamp.sec * 10**9 + m.header.stamp.nanosec
+                # offset_time counts from timebase, which is the LiDAR's own clock (488 s since power-on on
+                # Stairs_Gamma) and not the header's: the point's offset from the stamp is offset_time itself.
+                # Subtracting the stamp made every t negative, clamped to 0: no deskew.
                 buf = bytearray()
                 k = 0
                 for p in pts:
                     if p.x == 0.0 and p.y == 0.0 and p.z == 0.0:
                         continue
-                    off = m.timebase + p.offset_time - stamp_ns
-                    buf += struct.pack("<ffffI", p.x, p.y, p.z, float(p.reflectivity), max(0, int(off)))
+                    buf += struct.pack("<ffffI", p.x, p.y, p.z, float(p.reflectivity), int(p.offset_time))
                     k += 1
                 pc = PointCloud2(header=Header(stamp=m.header.stamp, frame_id="livox_frame"), height=1, width=k,
                                  fields=fields, is_bigendian=False, point_step=20, row_step=20 * k,
