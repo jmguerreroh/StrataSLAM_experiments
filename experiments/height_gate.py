@@ -10,8 +10,8 @@ place-recognition database keeps its best ones; heights of the optimized map). W
 accelerometer (`--accel-bias`, sigma per axis in m/s^2, default 0.02: rides mis-measured) or from a vertical drift
 of the odometry (`--vertical-drift`, metres per metre walked: stairs, ramps and floors); `--no-height-sensors`
 removes the IMU and the barometer. Writes
-<out dir>/height_gate.csv (the paper's data/height_gate.csv); the one-sided Fisher test asks whether the gate
-collapses in more seeds than the partition. Aborted runs are reported and left out of the means.
+<out dir>/height_gate.csv (the paper's data/height_gate.csv); the one-sided tests ask whether the gate collapses in
+more seeds than the partition: exact McNemar on the seeds paired (the papers' p), and Fisher as if they were not. Aborted runs are reported and left out of the means.
 """
 import argparse
 import csv
@@ -71,14 +71,26 @@ def fisher_greater(a, n1, b, n2):
     return sum(math.comb(n2, x) * math.comb(n1, k - x) for x in range(b, min(k, n2) + 1)) / math.comb(n1 + n2, k)
 
 
+def mcnemar_greater(gate_rows, part_rows):
+    """Exact one-sided McNemar p that the gate collapses in more seeds: each seed is run with both guards, so the pairs
+    are matched and only the seeds where one collapses and the other does not count."""
+    collapsed = lambda rows: {r["seed"]: r["values"]["collapse_rate"] > 0 for r in rows if "collapse_rate" in r["values"]}
+    g, p = collapsed(gate_rows), collapsed(part_rows)
+    seeds = g.keys() & p.keys()
+    b = sum(g[s] and not p[s] for s in seeds)
+    c = sum(p[s] and not g[s] for s in seeds)
+    return sum(math.comb(b + c, x) for x in range(b, b + c + 1)) / 2 ** (b + c) if b + c else 1.0
+
+
 def summarize(out):
     rows = []
     for name, scen, _, variants in CASES:
         for sc in scen.split(","):
-            s = {}
+            s, raw = {}, {}
             for var in variants:
                 f = out / f"{name.replace(' ', '_').replace('/', '')}_{var}.jsonl"
-                s[var] = stats([r for r in map(json.loads, f.read_text().splitlines()) if r["scenario"] == sc])
+                raw[var] = [r for r in map(json.loads, f.read_text().splitlines()) if r["scenario"] == sc]
+                s[var] = stats(raw[var])
             p, g, single = s["part"], s["gate"], s.get("single")
             fisher = fisher_greater(p["seeds"], p["n"], g["seeds"], g["n"])
             rows.append({
@@ -89,7 +101,8 @@ def summarize(out):
                 "single_map_seeds_collapsed": single["seeds"] if single else "",
                 "gate_collapse": round(g["collapse"], 4), "gate_seeds_collapsed": g["seeds"],
                 "gate_loops": round(g["loops"], 1), "gate_runs_aborted": g["aborted"],
-                "fisher_p_gate_more": round(fisher, 4)})
+                "fisher_p_gate_more": round(fisher, 4),
+                "mcnemar_p_gate_more": round(mcnemar_greater(raw["gate"], raw["part"]), 4)})
             print(rows[-1])
     with open(out / "height_gate.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0]))

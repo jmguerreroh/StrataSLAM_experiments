@@ -89,7 +89,9 @@ Notes on the runs:
   [PROVENANCE.md](PROVENANCE.md) names the commit whose code gave `data/`.
 - `height_gate.py` runs each case three ways: the partition, a single map (`--no-partition`), and a single map with
   the gate; heights are made wrong by an accelerometer bias (rides), a vertical drift (stairs, ramps), or no height
-  sensor at all. The one-sided Fisher test asks whether the gate collapses in more seeds than the partition. Aborted
+  sensor at all. The one-sided exact McNemar test, on the seeds paired (each is run with both guards), asks whether
+  the gate collapses in more seeds than the partition (`mcnemar_p_gate_more`, the papers' p); `fisher_p_gate_more`
+  is the same question with the seeds taken as unpaired. Aborted
   runs are counted apart and left out of the means.
 - `prueba_03` (Summit XL, on Zenodo: [doi:10.5281/zenodo.24899584](https://doi.org/10.5281/zenodo.24899584)): from a
   floor down a ramp to a mezzanine and down a second ramp to a floor identical to the first (3.92 m below, measured).

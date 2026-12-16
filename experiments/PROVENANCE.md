@@ -22,7 +22,7 @@ ephemeral range, where a run can hang); at most six runs at a time, at `nice 19`
 | `evigs_results_no_accel_bias.csv` | the same on the 16 real sequences (named after `<out>`) with `sensors.imu.accel_bias: false` in the profile, `--jobs 2 --domain-base 30` |
 | `sensor_ablation.csv` | `sensor_ablation.py <summit bags> <out> --jobs 3 --domain-base 95` on the public recordings (doi:10.5281/zenodo.24899584), and `sensor_ablation.py <summit bags with the camera> <out> --configs LWIBC --jobs 3 --domain-base 20` for the LWIBC rows (the camera images are not published); rows in the order of the 0.6.0 file. Three columns more than 0.6.0's: how far the published pose jumps (`output_jump_max_m`, `output_floor_change_jump_m`, `output_jumps_over_0_1m`) |
 | `real_prueba0{0,3}_*` | `prueba_00` and `prueba_03` mapped with `profiles/summit_lidar.yaml`, `multifloor.mode: floors` and `single` (`runtime.threads: 1`), then `export_real_collapse.py <floors> <single> data/real_prueba03` and `... data/real_prueba00 -12,70,-40,8,-2,3.2` |
-| `height_gate.csv` | `height_gate.py <colcon build> <out> --jobs 5` (1740 runs, in one go) |
+| `height_gate.csv` | `height_gate.py <colcon build> <out> --jobs 5` (1740 runs, in one go); the McNemar column was added later by `height_gate.py <colcon build> <out> --summary-only` on the same runs |
 | `baselines/height_gate_real.csv` | `baselines/run/strataslam/run_gate.sh <summit bags> <out>` (16 runs, on the public recordings, doi:10.5281/zenodo.24899584) |
 | `scenarios/` | `scripts/make_results.sh <colcon build> <datasets> <out> 6` with `STRATASLAM_RESULTS_STEPS=1,2,3,4`, then `... 1` with `5,6,7` (TUM, KITTI, benchmarks); `kitti.json` and `tum.jsonl` are StrataSLAM's own evaluation |
 | `baselines/single_level.csv` | StrataSLAM's rows: the trajectories `make_results.sh` writes (`kitti_0027.{gt,est}.tum`, `rgbd_dataset_freiburg{1,2}_xyz.tum` against the datasets' references) through evo 1.38.2: `evo_ape tum <reference> <estimate> -a` (TUM) and `... -a --t_max_diff 0.05` (KITTI) |
@@ -47,7 +47,7 @@ SHA-256 (`sha256sum` from `experiments/`):
 | `data/geode.csv` | `0685c19c4683200f68b680a442284656e99b336a5443e56c43e2b845499dd187` |
 | `data/geode_loops.txt` | `f2c04fda203c5c23d09c1bf04e2075829c2ff1c6499595b348a8991df846f953` |
 | `data/geode_transitions.txt` | `90878b2977f276d24361bc54aff834b9a491d8b2abda5a2f77343e5a8842e121` |
-| `data/height_gate.csv` | `32b5dfbbe89a3a7419f542e6b9b4c21d37177e8ab5accc0b303b4729d35d0837` |
+| `data/height_gate.csv` | `aa9a6360d999e04ed60cfd836236b59bab00990d7527200f6e0803e4ccdf88b3` |
 | `data/public_gt.csv` | `57d18d533a3537a47bcec782c87c783c6a2e60d010a5c66e73b1a81f75b2ef46` |
 | `data/real_prueba00_cloud.npz` | `f4b83e2e6e02dab2f02a33f088eb10aed3f49cec699b2a90fff7f992fa87c1cb` |
 | `data/real_prueba00_keyframes.csv` | `49d44ca249aaf36ee46198b30dbb7dc424db0fdb2af6e09c41fbea3821fa9c41` |
